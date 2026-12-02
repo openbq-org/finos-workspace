@@ -282,6 +282,22 @@ class TestAccessEndpoint:
 
 class TestSignIn:
     @pytest.mark.asyncio
+    async def test_sign_in_includes_the_users_copilot_grants(self, organization, app_client, admin_client):
+        user = await organization.add_user(password=PASSWORD)
+        role = await organization.role(user.uuid, search_web=False)
+        grants = {
+            "models": [{"agent_id": "default_agent", "model_id": "fast"}],
+            "mcp": [{"server_url": "https://tools.example.com/mcp", "tool_name": "lookup"}],
+        }
+        saved = await admin_client.put(f"/admin/role/{role}/copilot-access", json=grants)
+        assert saved.status_code == 200
+
+        response = await app_client.post("/app/login", json=_login(user.email))
+
+        assert response.status_code == 200
+        assert response.json()["copilot_access"] == {**grants, "disabled_capabilities": ["SEARCH_WEB"]}
+
+    @pytest.mark.asyncio
     async def test_sign_in_returns_the_access(self, organization, app_client):
         user = await organization.add_user(password=PASSWORD)
 

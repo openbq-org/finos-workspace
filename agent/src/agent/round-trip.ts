@@ -5,23 +5,25 @@ import type {
   SSEEvent,
   ToolMessage,
   Widget,
+  UploadedDocument,
 } from "../protocol/types.ts";
-import { extractWidgetItems, type WidgetItem } from "../widgets/parse.ts";
+import { parseWidgetRows, WidgetFileReadError, type WidgetItem } from "../widgets/parse.ts";
 import { asWidgetDataMessage } from "./workspace-widget-data.ts";
-import { analyzeTable, sanitizeName, type TableInfo } from "../sql/loader.ts";
+import { analyzeTable, sqlSizeLimit, sanitizeName, type TableInfo } from "../sql/loader.ts";
 import { processMcpResult, type McpCitation, type McpResultSummary } from "../mcp/results.ts";
 import type { CitedWidget } from "../protocol/citations.ts";
 import { readExtraState } from "../protocol/extra-state.ts";
 import { reasoningStep } from "../protocol/events.ts";
 import { htmlTableArtifact } from "../protocol/html-table.ts";
 import { WORKSPACE_BRIDGE_COMMAND_NAMES } from "../protocol/bridge-commands.ts";
-import { forgetRows, rememberRows } from "./row-cache.ts";
+import { cacheWidgetItemsFromReboot, forgetRows, rememberRows } from "./row-cache.ts";
 import { formatWidgetDataLoadedStatuses } from "./tool-status.ts";
 import { mcpDisplayName } from "./mcp-display.ts";
-import type { PendingDocument } from "./documents.ts";
-import { extractFileTierDocs } from "./file-docs.ts";
+import { extractSkillContent } from "./tools/skills.ts";
+import { widgetDocuments } from "./file-docs.ts";
 import { getLogger } from "../lib/logger.ts";
-import { clipForModel, MAX_INLINE_TEXT_CHARS } from "./clip.ts";
+import { clipForModel, MAX_INLINE_TEXT_CHARS, MAX_TOOL_RESULT_CHARS } from "./clip.ts";
+import { jsonPreview } from "./row-preview.ts";
 
 const logger = getLogger(["app", "round-trip"]);
 
@@ -405,9 +407,10 @@ function mcpOutputArtifacts(summary: McpResultSummary, displayName: string): Cop
   if (summary.errorCount > 0 || !summary.outputRows || summary.outputRows.length === 0) {
     return [];
   }
-  return [
-    htmlTableArtifact(`${displayName} Output`, `Output returned by ${displayName}`, summary.outputRows),
-  ];
+  const caption = summary.outputRowTotal && summary.outputRowTotal > summary.outputRows.length
+    ? `Showing ${summary.outputRows.length} of ${summary.outputRowTotal} returned rows`
+    : undefined;
+  return [htmlTableArtifact(`${displayName} Output`, `Output returned by ${displayName}`, summary.outputRows, caption)];
 }
 
 function shouldEmitMcpResultStatus(
@@ -424,10 +427,8 @@ function shouldEmitMcpResultStatus(
   );
 }
 
-function stringifyToolData(data: ToolMessage["data"], maxChars = 60_000): string {
-  const payload = JSON.stringify(data ?? [], null, 2);
-  if (payload.length <= maxChars) return payload;
-  return `${payload.slice(0, maxChars)}\n... [truncated ${payload.length - maxChars} chars]`;
+function stringifyToolData(data: unknown, maxChars = MAX_TOOL_RESULT_CHARS): string {
+  return clipForModel(JSON.stringify(data ?? [], null, 2), maxChars);
 }
 
 function firstToolDataMessage(value: unknown, depth = 0): string | undefined {
@@ -501,8 +502,9 @@ export interface RoundTripContext {
   intermediateCitations: Citation[];
   pendingTables: Map<string, Record<string, unknown>[]>;
   conversationId: string;
-  pendingDocuments?: Map<string, PendingDocument>;
-  documentSearchAvailable?: boolean;
+  pendingDocuments?: Map<string, UploadedDocument>;
+  documentSearchTool?: string;
+  searchableFormats?: ReadonlySet<string>;
 }
 
 function resolveInputArgs(widget: Widget): Record<string, unknown> {
@@ -527,7 +529,7 @@ function compactInputArgs(args: Record<string, unknown>): Record<string, unknown
 function widgetInputArgsLine(args: Record<string, unknown>): string {
   const compact = compactInputArgs(args);
   if (Object.keys(compact).length === 0) return "";
-  return `Loaded with input parameters: ${JSON.stringify(compact)}\n`;
+  return `Loaded with input parameters: ${clipForModel(JSON.stringify(compact), 2_000)}\n`;
 }
 
 function stableInputArgsKey(args: Record<string, unknown>): string {
@@ -633,7 +635,7 @@ function stripLoadedTableInventoryLines(messages: ModelMessage[], tableNames: st
   }
 }
 
-function invalidateEmptyWidgetFetchTables(toolMsg: ToolMessage, ctx: RoundTripContext): string[] {
+async function invalidateEmptyWidgetFetchTables(toolMsg: ToolMessage, ctx: RoundTripContext): Promise<string[]> {
   const tableNames = candidateTableNamesForEmptyFetch(toolMsg, ctx.allWidgets);
   const removed: string[] = [];
   for (const tableName of tableNames) {
@@ -642,18 +644,31 @@ function invalidateEmptyWidgetFetchTables(toolMsg: ToolMessage, ctx: RoundTripCo
     if (hadTableInfo) {
       ctx.tables.splice(0, ctx.tables.length, ...ctx.tables.filter((table) => table.tableName !== tableName));
     }
-    forgetRows(ctx.conversationId, tableName);
+    await forgetRows(ctx.conversationId, tableName);
     if (wasPending || hadTableInfo) removed.push(tableName);
   }
   stripLoadedTableInventoryLines(ctx.messages, removed);
   return removed;
 }
 
-export function injectWidgetData(
+export function mcpResultStatus(summary: McpResultSummary, queue: SSEEvent[], artifactStartIdx: number): SSEEvent | null {
+  const displayName = mcpDisplayName(summary.serverId, summary.toolName);
+  const queuedArtifacts = peekQueuedArtifacts(queue, artifactStartIdx);
+  const artifacts = [
+    ...queuedArtifacts,
+    ...(queuedArtifacts.length === 0 ? mcpOutputArtifacts(summary, displayName) : []),
+  ];
+  if (!shouldEmitMcpResultStatus(summary, artifacts)) return null;
+  const details = artifacts.length > 0 && summary.errorCount === 0 ? undefined : mcpResultDetails(summary, displayName);
+  return reasoningStep(mcpResultMessage(summary, displayName), summary.errorCount > 0 ? "WARNING" : "INFO", details, artifacts);
+}
+
+export async function injectWidgetData(
   widgetItems: WidgetItem[],
   ctx: RoundTripContext,
-): void {
-  if (widgetItems.length === 0) return;
+): Promise<Map<WidgetItem, TableInfo>> {
+  const preparedTables = new Map<WidgetItem, TableInfo>();
+  if (widgetItems.length === 0) return preparedTables;
 
   const tableNames = resolveTableNames(widgetItems);
 
@@ -680,67 +695,56 @@ export function injectWidgetData(
       });
     }
 
-    let loadedAsTable = false;
+    const rows = parseWidgetRows(item.content);
+    if (rows) {
+      const table = analyzeTable(tableNames.get(item) ?? item.name, rows);
+      ctx.tables.push(table);
+      ctx.pendingTables.set(table.tableName, rows);
+      await rememberRows(ctx.conversationId, table.tableName, rows, {
+        widgetUuid: item.uuid,
+        inputArgs,
+      });
+      preparedTables.set(item, table);
 
-    if (item.content.trim()) {
-      try {
-        const data = JSON.parse(item.content);
-        if (
-          Array.isArray(data) &&
-          data.length > 0 &&
-          typeof data[0] === "object" &&
-          data[0] !== null &&
-          !Array.isArray(data[0])
-        ) {
-          const rows = data as Record<string, unknown>[];
-          const table = analyzeTable(tableNames.get(item) ?? item.name, rows);
-          ctx.tables.push(table);
-          ctx.pendingTables.set(table.tableName, rows);
-          rememberRows(ctx.conversationId, table.tableName, rows, {
-            widgetUuid: item.uuid,
-            inputArgs,
-          });
-          loadedAsTable = true;
+      const visibleColumns = table.columns.slice(0, 16).filter((col) => col.name.length <= 200);
+      const colLines = visibleColumns
+        .map((col) => {
+          const mapping = col.name !== col.originalName && col.originalName.length <= 200
+            ? `; original label "${col.originalName}"`
+            : "";
+          return `  - "${col.name}" (${col.type}${mapping})`;
+        })
+        .join("\n");
+      const sample = jsonPreview(queryablePreviewRows(rows, visibleColumns), 5, 4_000);
+      const preview = `${sample.json}\nShowing ${sample.shown} of ${rows.length} rows and ${visibleColumns.length} of ${table.columns.length} columns.`;
+      const limit = sqlSizeLimit(table.tableName, table.rowCount);
+      const description = limit
+        ? `${limit}\nSource preview:\n${preview}`
+        : `[Structured data: ${table.rowCount} rows available as queryable table "${table.tableName}"]\n` +
+          `Queryable columns — use these exact names in SQL and artifact xKey/yKey values:\n${colLines}\n` +
+          `Preview with queryable column names:\n${preview}\n\n` +
+          `Original labels are shown only for reference; do not use them as SQL identifiers unless you alias queryable columns to those names. ` +
+          `Never infer a column from the table/display name; if the metric is stored in a generic column such as "value", select that exact column and alias it in SQL. ` +
+          `If table or column names are uncertain, call peek_table before querying or displaying rows. ` +
+          `Query via the execute_sql tool (SQLite dialect). Use double-quotes for identifiers.`;
+      parts.push({
+        type: "text",
+        text: `--- ${item.name} (uuid: ${item.uuid}) ---\n${inputArgsLine}${item.firstWorksheetOnly ? "Data covers the first worksheet only.\n" : ""}${description}`,
+      });
 
-          const colLines = table.columns
-            .map((col) => {
-              const mapping = col.name !== col.originalName
-                ? `; original label "${col.originalName}"`
-                : "";
-              return `  - "${col.name}" (${col.type}${mapping})`;
-            })
-            .join("\n");
-          const preview = JSON.stringify(queryablePreviewRows(rows, table.columns), null, 2);
-          parts.push({
-            type: "text",
-            text:
-              `--- ${item.name} (uuid: ${item.uuid}) ---\n` +
-              inputArgsLine +
-              `[Structured data: ${table.rowCount} rows available as queryable table "${table.tableName}"]\n` +
-              `Queryable columns — use these exact names in SQL and artifact xKey/yKey values:\n${colLines}\n` +
-              `Preview with queryable column names (first 5 rows):\n${preview}\n\n` +
-              `Original labels are shown only for reference; do not use them as SQL identifiers unless you alias queryable columns to those names. ` +
-              `Never infer a column from the table/display name; if the metric is stored in a generic column such as "value", select that exact column and alias it in SQL. ` +
-              `If table or column names are uncertain, call peek_table before execute_sql or create_artifact. ` +
-              `Query via the execute_sql tool (SQLite dialect). Use double-quotes for identifiers.`,
-          });
-
-          logger.debug("Widget table prepared", {
-            name: item.name,
-            tableName: table.tableName,
-            rows: table.rowCount,
-          });
-        }
-      } catch {
-      }
+      logger.debug("Widget table prepared", {
+        name: item.name,
+        tableName: table.tableName,
+        rows: table.rowCount,
+      });
     }
 
-    if (!loadedAsTable && item.content.trim()) {
-      const searchable = ctx.documentSearchAvailable && (ctx.pendingDocuments?.has(item.uuid) ?? false);
+    if (!rows && item.content.trim()) {
+      const searchable = ctx.documentSearchTool && ctx.pendingDocuments?.has(item.uuid);
       const content = clipForModel(
         item.content,
         MAX_INLINE_TEXT_CHARS,
-        searchable ? `read the rest of this file with query_documents, passing doc_ids ["${item.uuid}"]` : "",
+        searchable ? `read the rest of this file with ${ctx.documentSearchTool}, passing doc_ids ["${item.uuid}"]` : "",
       );
       parts.push({
         type: "text",
@@ -753,10 +757,10 @@ export function injectWidgetData(
         type: "text",
         text:
           `--- ${item.name} (uuid: ${item.uuid}) [FILE: ${item.documentFormat}] ---\n` +
-          (ctx.documentSearchAvailable
+          (ctx.documentSearchTool
             ? `This ${item.documentFormat.toUpperCase()} file is loaded for searching; its text is not shown to you here. ` +
-              `Read it with query_documents, passing the question and doc_ids ["${item.uuid}"] to search only this file. ` +
-              `Each result says which page it is on: give the page with what you took from it. ` +
+              `Read it with ${ctx.documentSearchTool}, passing the question and doc_ids ["${item.documentId ?? item.uuid}"] to search this source. ` +
+              (item.documentFormat === "pdf" ? "Each result says which page it is on: give the page with what you took from it. " : "") +
               `Search again with other words when a result does not answer the question.`
             : `This ${item.documentFormat.toUpperCase()} file cannot be read: document search is not available here. ` +
               `Tell the user so; do not guess what is in it.`),
@@ -774,32 +778,17 @@ export function injectWidgetData(
     widgetCount: widgetItems.length,
     tableCount: ctx.tables.length,
   });
+  return preparedTables;
 }
 
 export function injectSkill(slug: string, content: string, ctx: RoundTripContext): SSEEvent {
   ctx.messages.push({
     role: "user" as const,
-    content: `Follow these skill instructions:\n\n${content}`,
+    content: `Follow these skill instructions:\n\n${clipForModel(content, MAX_INLINE_TEXT_CHARS)}`,
   });
   return reasoningStep(`Skill "${slug}" loaded`, "INFO", {
     output_preview: content.slice(0, 4_000),
   });
-}
-
-function extractSkillContent(toolMsg: ToolMessage): { slug: string; content: string } {
-  const skillResult = toolMsg.data?.[0] as Record<string, unknown> | undefined;
-  const slug = (toolMsg.input_arguments?.slug as string) ?? "unknown";
-
-  if (skillResult?.status === "success") {
-    const skill = (skillResult.data as Record<string, unknown>)?.skill as Record<string, unknown> | undefined;
-    const content = (skill?.contentMarkdown as string) ?? "";
-    logger.info("Skill loaded", { slug, chars: content.length });
-    return { slug, content };
-  }
-
-  const err = (skillResult?.message as string) ?? "Skill not found";
-  logger.warn("Skill load error", { slug, error: err });
-  return { slug, content: `Skill "${slug}" could not be loaded: ${err}` };
 }
 
 interface InjectFromRebootResult {
@@ -829,8 +818,12 @@ export async function* injectFromReboot(
 
   switch (toolMsg.function) {
     case "get_skill_content": {
-      const { slug, content } = extractSkillContent(toolMsg);
-      yield injectSkill(slug, content, ctx);
+      const { slug, content, loaded } = extractSkillContent(toolMsg);
+      if (loaded) yield injectSkill(slug, content, ctx);
+      else {
+        ctx.messages.push({ role: "user", content });
+        yield reasoningStep(content, "WARNING");
+      }
       return {};
     }
 
@@ -840,7 +833,7 @@ export async function* injectFromReboot(
         role: "user" as const,
         content:
           "FINOS Workspace bridge result from get_params_options:\n\n" +
-          `Input:\n${JSON.stringify(toolMsg.input_arguments ?? {}, null, 2)}\n\n` +
+          `Input:\n${stringifyToolData(toolMsg.input_arguments ?? {}, 2_000)}\n\n` +
           `Output:\n${payload}`,
       });
       yield reasoningStep("Parameter options resolved", "INFO", {
@@ -855,7 +848,7 @@ export async function* injectFromReboot(
 
     case "execute_agent_tool": {
       const artifactStartIdx = ctx.artifactQueue.length;
-      const summary = processMcpResult(toolMsg, {
+      const summary = await processMcpResult(toolMsg, {
         tables: ctx.tables,
         artifactQueue: ctx.artifactQueue,
         citations: ctx.mcpCitations,
@@ -863,23 +856,8 @@ export async function* injectFromReboot(
         pendingTables: ctx.pendingTables,
         conversationId: ctx.conversationId,
       });
-      const displayName = mcpDisplayName(summary.serverId, summary.toolName);
-      const queuedArtifacts = peekQueuedArtifacts(ctx.artifactQueue, artifactStartIdx);
-      const artifacts = [
-        ...queuedArtifacts,
-        ...(queuedArtifacts.length === 0 ? mcpOutputArtifacts(summary, displayName) : []),
-      ];
-      if (shouldEmitMcpResultStatus(summary, artifacts)) {
-        const details = artifacts.length > 0 && summary.errorCount === 0
-          ? undefined
-          : mcpResultDetails(summary, displayName);
-        yield reasoningStep(
-          mcpResultMessage(summary, displayName),
-          summary.errorCount > 0 ? "WARNING" : "INFO",
-          details,
-          artifacts,
-        );
-      }
+      const status = mcpResultStatus(summary, ctx.artifactQueue, artifactStartIdx);
+      if (status) yield status;
       return {};
     }
 
@@ -890,7 +868,7 @@ export async function* injectFromReboot(
           role: "user" as const,
           content:
             `FINOS Workspace bridge result from ${toolMsg.function}:\n\n` +
-            `Input:\n${JSON.stringify(toolMsg.input_arguments ?? {}, null, 2)}\n\n` +
+            `Input:\n${stringifyToolData(toolMsg.input_arguments ?? {}, 2_000)}\n\n` +
             `Output:\n${payload}`,
         });
         yield reasoningStep(
@@ -910,32 +888,31 @@ export async function* injectFromReboot(
         };
       }
 
-      const widgetItems = await extractWidgetItems(toolMsg, ctx.allWidgets);
-      let fileDocs: PendingDocument[] = [];
-      if (ctx.pendingDocuments) {
-        fileDocs = await extractFileTierDocs(toolMsg, ctx.allWidgets);
-        for (const doc of fileDocs) {
-          ctx.pendingDocuments.set(doc.id, doc);
-        }
-        if (fileDocs.length > 0) {
-          logger.debug("File-tier docs added to pendingDocuments", {
-            added: fileDocs.length,
-            total: ctx.pendingDocuments.size,
-          });
-        }
+      const documents = widgetDocuments(toolMsg, ctx.allWidgets, ctx.searchableFormats ?? new Set());
+      let widgetItems: WidgetItem[];
+      try {
+        widgetItems = await cacheWidgetItemsFromReboot(toolMsg, ctx.allWidgets, ctx.conversationId, documents);
+      } catch (error) {
+        if (!(error instanceof WidgetFileReadError)) throw error;
+        const sources = requestedDataSources(toolMsg).filter((source) => source.widget_uuid === error.widgetUuid);
+        await invalidateEmptyWidgetFetchTables({ ...toolMsg, input_arguments: { data_sources: sources } }, ctx);
+        yield reasoningStep(error.message, "WARNING");
+        return { terminal: true, terminalMessage: error.message };
       }
+      for (const doc of documents.values()) ctx.pendingDocuments?.set(doc.id, doc);
       if (widgetItems.length > 0) {
         const knownTables = new Set(ctx.tables.map((table) => table.tableName));
-        injectWidgetData(widgetItems, ctx);
+        const preparedTables = await injectWidgetData(widgetItems, ctx);
         const newTables = ctx.tables.filter((table) => !knownTables.has(table.tableName));
         const statuses = formatWidgetDataLoadedStatuses(widgetItems, newTables, {
+          preparedTables,
           tableRows: ctx.pendingTables,
         });
         for (const status of statuses) {
           yield reasoningStep(status.message, status.eventType ?? "INFO", status.details, status.artifacts);
         }
-      } else if (toolMsg.function === "get_widget_data" && fileDocs.length === 0) {
-        const removedTables = invalidateEmptyWidgetFetchTables(toolMsg, ctx);
+      } else if (toolMsg.function === "get_widget_data" && documents.size === 0) {
+        const removedTables = await invalidateEmptyWidgetFetchTables(toolMsg, ctx);
         const payload = stringifyToolData(toolMsg.data, 4_000);
         const staleTableNote = removedTables.length > 0
           ? `\n\nThe latest get_widget_data fetch returned no usable rows for the requested widget data. Stale table names removed from SQL state: ${removedTables.map((name) => `"${name}"`).join(", ")}. Do not query those stale tables for this filtered request.`
@@ -944,14 +921,13 @@ export async function* injectFromReboot(
           role: "user" as const,
           content:
             "get_widget_data bridge result:\n\n" +
-            `Input:\n${JSON.stringify(toolMsg.input_arguments ?? {}, null, 2)}\n\n` +
+            `Input:\n${stringifyToolData(toolMsg.input_arguments ?? {}, 2_000)}\n\n` +
             `Output:\n${payload}` +
             staleTableNote,
         });
         logger.warn("get_widget_data returned no usable widget content", {
-          inputArguments: toolMsg.input_arguments,
-          outputPreview: stringifyToolData(toolMsg.data, 1_000),
-          removedTables,
+          resultCount: toolMsg.data?.length ?? 0,
+          removedTableCount: removedTables.length,
         });
         const noDataDetail =
           firstToolDataMessage(toolMsg.data) ??

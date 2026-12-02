@@ -7,6 +7,19 @@ This product includes software developed at OpenBB, Inc. (https://openbb.co/).
 This product includes software developed at the Fintech Open Source Foundation (https://www.finos.org/).
 This product includes software developed at BrightQuery (https://www.brightquery.com/).
 
+The agent images include PDFium chromium/8046 (Copyright 2014 The PDFium Authors).
+This software is based in part on the work of the FreeType Team and the Independent JPEG Group.
+PDFium, its WebAssembly runtime and third-party notices are in agent/licenses/pdfium.txt
+and in node_modules/@hyzyla/pdfium/PDFium-NOTICES.txt in the images.
+
+The agent images include resvg-js 2.6.2, licensed under MPL-2.0. Its source is
+available at https://github.com/yisibl/resvg-js/tree/v2.6.2 and the license is
+in agent/licenses/resvg-js.txt and node_modules/@resvg/resvg-wasm/LICENSE in the images.
+The WebP decoder is ts-webp 0.1.7 by Chris Breuer (MIT), based in part on libwebp.
+Its notices are in agent/licenses/ts-webp.txt and node_modules/@stacksjs/ts-webp/LICENSE in the images.
+The agent MCP image includes Liberation Sans Regular under the SIL Open Font License 1.1.
+The font and its copyright and license are in agent/mcp-server/assets/.
+
 Dual-Licensed Dependency Selections:
 - jszip (3.10.1, 3.10.2): Selected MIT
 - dompurify (3.4.17): Selected Apache-2.0
@@ -14,6 +27,7 @@ Dual-Licensed Dependency Selections:
 - zstd (1.5.7, compiled into Node.js in the agent images): Selected BSD-3-Clause
 - HdrHistogram (compiled into Node.js in the agent images): Selected BSD-2-Clause
 - rgbcolor (1.0.1, "MIT OR SEE LICENSE IN FEEL-FREE.md"): Selected MIT
+- FreeType in the PDFium WebAssembly binary: Selected FreeType License
 - cryptography (50.0.0): Selected Apache-2.0
 - packaging (26.3): Selected Apache-2.0
 - python-dateutil (2.9.0.post0): BSD-3-Clause, which covers all of its code. Apache-2.0

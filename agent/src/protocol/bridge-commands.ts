@@ -362,7 +362,7 @@ export const WORKSPACE_BRIDGE_COMMANDS: readonly WorkspaceBridgeCommandSpec[] = 
   {
     name: "update_widget_in_dashboard",
     description:
-      "Update one widget's config on a target dashboard. " +
+      "Update one widget's data parameters on a target dashboard. This tool cannot change plugin settings. " +
       "Handles 'update/set/change <param> to <value>' requests; the user may name a target widget by display name. " +
       "Call only after identifying the target widget instances and confirming they expose the parameter being changed. " +
       "Do not guess enum/dropdown values; call get_widget_schema and get_params_options when needed, then pass option values, not labels. " +

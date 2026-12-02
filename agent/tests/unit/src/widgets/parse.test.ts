@@ -183,55 +183,63 @@ describe("_imageMediaType", () => {
     expect(_imageMediaType("jpg")).toBe("image/jpeg");
     expect(_imageMediaType("jpeg")).toBe("image/jpeg");
     expect(_imageMediaType("")).toBe("image/jpeg");
-    expect(_imageMediaType("gif")).toBe("image/jpeg");
+    expect(_imageMediaType("gif")).toBe("image/gif");
+    expect(_imageMediaType("webp")).toBe("image/webp");
   });
 });
 
 describe("_csvToJson", () => {
-  it("parses a simple csv with header and rows", () => {
-    const out = JSON.parse(_csvToJson("a,b\n1,2\n3,4"));
+  it("parses a simple csv with header and rows", async () => {
+    const out = JSON.parse(await _csvToJson("a,b\n1,2\n3,4"));
     expect(out).toEqual([
       { a: 1, b: 2 },
       { a: 3, b: 4 },
     ]);
   });
 
-  it("coerces numeric cells; leaves non-numeric strings as-is", () => {
-    const out = JSON.parse(_csvToJson("symbol,price\nAAPL,200\nNVDA,1000"));
+  it("coerces numeric cells; leaves non-numeric strings as-is", async () => {
+    const out = JSON.parse(await _csvToJson("symbol,price\nAAPL,200\nNVDA,1000"));
     expect(out).toEqual([
       { symbol: "AAPL", price: 200 },
       { symbol: "NVDA", price: 1000 },
     ]);
   });
 
-  it("returns [] when input has < 2 lines", () => {
-    expect(_csvToJson("only-header")).toBe("[]");
-    expect(_csvToJson("")).toBe("[]");
+  it("returns [] when input has < 2 lines", async () => {
+    expect(await _csvToJson("only-header")).toBe("[]");
+    expect(await _csvToJson("")).toBe("[]");
   });
 
-  it("strips UTF-8 BOM from header", () => {
-    const out = JSON.parse(_csvToJson("﻿a,b\n1,2"));
+  it("strips UTF-8 BOM from header", async () => {
+    const out = JSON.parse(await _csvToJson("﻿a,b\n1,2"));
     expect(out[0]).toHaveProperty("a", 1);
     expect(out[0]).toHaveProperty("b", 2);
   });
 
-  it("handles quoted commas inside fields", () => {
-    const out = JSON.parse(_csvToJson('name,note\n"Smith, J",hi'));
+  it("handles quoted commas inside fields", async () => {
+    const out = JSON.parse(await _csvToJson('name,note\n"Smith, J",hi'));
     expect(out).toEqual([{ name: "Smith, J", note: "hi" }]);
   });
 
-  it("skips blank rows", () => {
-    const out = JSON.parse(_csvToJson("a,b\n1,2\n\n3,4"));
+  it("skips blank rows", async () => {
+    const out = JSON.parse(await _csvToJson("a,b\n1,2\n\n3,4"));
     expect(out).toHaveLength(2);
   });
 
-  it("regression: documented limitation — escaped double-quotes (`\"\"`) flip inQuotes (no escape support)", () => {
-    const out = JSON.parse(_csvToJson('a,b\n"he said ""hi""",ok'));
-    expect(out[0]).not.toEqual({ a: 'he said "hi"', b: "ok" });
+  it("keeps leading-zero identifiers, unsafe integers, and high precision decimals intact for inline CSV", async () => {
+    const file = "id,account,amount,rate\n00123,9007199254740993,12.50,0.1234567890123456789";
+    const tool = msg([{ items: [{ content: file, data_format: { data_type: "csv" } }] }]);
+    const items = await extractWidgetItems(tool, []);
+    expect(JSON.parse(items[0].content)).toEqual([{ id: "00123", account: "9007199254740993", amount: 12.5, rate: "0.1234567890123456789" }]);
   });
 
-  it("missing trailing values default to empty string", () => {
-    const out = JSON.parse(_csvToJson("a,b,c\n1,2"));
+  it("preserves escaped double-quotes and quoted newlines", async () => {
+    const out = JSON.parse(await _csvToJson('a,b\n"he said\n""hi""",ok'));
+    expect(out[0]).toEqual({ a: 'he said\n"hi"', b: "ok" });
+  });
+
+  it("missing trailing values default to empty string", async () => {
+    const out = JSON.parse(await _csvToJson("a,b,c\n1,2"));
     expect(out[0]).toEqual({ a: 1, b: 2, c: "" });
   });
 });
@@ -484,6 +492,16 @@ describe("extractWidgetItems — xlsx", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it("refuses to present a sheet with omitted columns as complete", async () => {
+    const wb = new ExcelJS.Workbook();
+    const sheet = wb.addWorksheet("Wide");
+    sheet.getCell(1, 201).value = "last";
+    sheet.getCell(2, 201).value = 99;
+    const file = Buffer.from(await wb.xlsx.writeBuffer()).toString("base64");
+    const tool = msg([{ items: [{ content: file, data_format: { data_type: "xlsx" } }] }], [{ widget_uuid: "u-1" }]);
+    await expect(extractWidgetItems(tool, [widget("u-1")])).rejects.toThrow(/exceeds 100000 data rows or 200 columns/);
   });
 
   it("classifies xlsx by URL suffix when data_format is absent", async () => {

@@ -186,8 +186,8 @@ function CopilotApiKeyDialog() {
       toast.success(removed ? "API key removed" : "API key saved", {
         id: removed ? "copilot_api_key_cleared" : "copilot_api_key_saved",
         description: removed
-          ? "Agent will now use the default API key."
-          : "Agent will now use this API key.",
+          ? "The agent will use Workspace billing."
+          : "Supported OpenAI models will use your saved key.",
       });
       onClose();
     },
@@ -199,7 +199,7 @@ function CopilotApiKeyDialog() {
   return (
     <BaseDialog open={apiKeyDialogOpen} onClose={onClose}>
       <DialogTitle>Add API Keys</DialogTitle>
-      <span>Please be aware that from now on your API key will be used.</span>
+      <span>Your saved key pays for requests to supported OpenAI models.</span>
       <div className="dark:bg-dark-800 bg-light-50 p-3 rounded space-y-8">
         <CopilotApiKeyInput
           label="OpenAI API key"

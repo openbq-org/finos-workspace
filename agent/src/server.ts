@@ -1,4 +1,5 @@
 import "./lib/logger.ts";
+import { connectAgentMcp } from "./mcp/agent-mcp.ts";
 import { serve, type ServerType } from "@hono/node-server";
 import { getLogger } from "./lib/logger.ts";
 import { initTelemetry, shutdownTelemetry } from "./lib/telemetry.ts";
@@ -55,6 +56,7 @@ const app = createApp({
       : null,
   limits,
   store,
+  agentMcp: config.auth.mode === "workspace" && config.agentMcpUrl ? connectAgentMcp(config.agentMcpUrl) : null,
 });
 
 const PORT = Number(process.env.PORT ?? 7777);

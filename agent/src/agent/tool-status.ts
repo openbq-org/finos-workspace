@@ -1,7 +1,8 @@
 import { analyzeTable, type TableInfo } from "../sql/loader.ts";
 import type { CopilotArtifact, Widget } from "../protocol/types.ts";
 import { htmlTableArtifact } from "../protocol/html-table.ts";
-import type { WidgetItem } from "../widgets/parse.ts";
+import { boundedJson } from "../lib/bounded-json.ts";
+import { parseWidgetRows, type WidgetItem } from "../widgets/parse.ts";
 
 interface ToolProgressStatus {
   message: string;
@@ -21,6 +22,7 @@ const MAX_STRING_PREVIEW = 2_000;
 const MAX_ARRAY_ITEMS = 20;
 const MAX_OBJECT_KEYS = 40;
 export const MAX_STATUS_TABLE_ROWS = 1_000;
+const MAX_STATUS_TABLE_COLUMNS = 64;
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -627,7 +629,16 @@ function tableArtifact(
   rows: Record<string, unknown>[] | null,
 ): CopilotArtifact[] | undefined {
   if (!rows || rows.length === 0) return undefined;
-  const shownRows = rows.slice(0, MAX_STATUS_TABLE_ROWS);
+  let remaining = 256_000;
+  let shown = 0;
+  while (shown < rows.length && shown < MAX_STATUS_TABLE_ROWS) {
+    const encoded = boundedJson(rows[shown], remaining);
+    if (encoded === undefined) break;
+    remaining -= encoded.length;
+    shown++;
+  }
+  if (shown === 0) return undefined;
+  const shownRows = rows.slice(0, shown);
   const renderedDescription = rows.length > shownRows.length
     ? `${description} (showing first ${shownRows.length} of ${rows.length} rows).`
     : description;
@@ -690,9 +701,10 @@ function widgetMatchArtifacts(matches: unknown[], total?: number): CopilotArtifa
 
 function artifactResultMessage(output: unknown): string | null {
   if (typeof output !== "string") return null;
-  const match = output.match(/^Created (table) artifact "([^"]+)" from (\d+) rows?\./);
+  const match = output.match(/^Created (table) artifact "([^"]+)" from (\d+)(?: of (\d+))? rows?\./);
   if (!match) return null;
-  const [, kind, name, countText] = match;
+  const [, kind, name, countText, total] = match;
+  if (total) return `Rendered ${kind} preview "${name}" showing ${countText} of ${total} rows.`;
   const count = Number(countText);
   const rowWord = count === 1 ? "row" : "rows";
   return `Rendered ${kind} artifact "${name}" from ${count} ${rowWord}.`;
@@ -764,37 +776,30 @@ export function formatWidgetDataLoadedStatuses(
   widgetItems: WidgetItem[],
   newTables: TableInfo[],
   options: {
+    preparedTables?: ReadonlyMap<WidgetItem, TableInfo>;
     cached?: boolean;
     tableRows?: Map<string, Record<string, unknown>[]>;
   } = {},
 ): ToolProgressStatus[] {
-  const structuredTables = structuredWidgetTables(widgetItems);
-  const structuredByUuid = new Map(structuredTables.map((entry) => [entry.uuid, entry] as const));
   const newTableByName = new Map(newTables.map((table) => [table.tableName, table] as const));
-  const structuredRowsByTable = new Map(
-    structuredTables.map(({ table, rows }) => [table.tableName, rows] as const),
-  );
-
   return widgetItems.map((item) => {
-    const structured = structuredByUuid.get(item.uuid);
-    const displayTables = structured
-      ? [newTableByName.get(structured.table.tableName) ?? structured.table]
-      : [];
-    const tableDisplayNames = new Map(
-      structured ? [[structured.table.tableName, structured.name] as const] : [],
-    );
+    const rows = options.preparedTables ? null : parseWidgetRows(item.content);
+    const prepared = options.preparedTables?.get(item) ?? (rows ? analyzeTable(item.name, rows) : null);
+    const displayTables = prepared ? [newTableByName.get(prepared.tableName) ?? prepared] : [];
     const tableSummaries = displayTables.map((table) => ({
       table_name: table.tableName,
-      display_name: tableDisplayNames.get(table.tableName) ?? displayIdentifier(table.tableName),
+      display_name: item.name,
       rows: table.rowCount,
-      columns: table.columns.map((col) => col.name),
+      columns: table.columns.slice(0, MAX_STATUS_TABLE_COLUMNS).map((col) => truncateString(col.name, 100)),
+      ...(table.columns.length > MAX_STATUS_TABLE_COLUMNS && { total_columns: table.columns.length }),
     }));
     const tableArtifactEntries = displayTables.flatMap((table) => {
-      const displayName = tableDisplayNames.get(table.tableName) ?? displayIdentifier(table.tableName);
+      if (table.columns.length > MAX_STATUS_TABLE_COLUMNS) return [];
+      const displayName = item.name;
       const artifacts = tableArtifact(
         displayName,
         `Rows loaded from ${displayName}`,
-        options.tableRows?.get(table.tableName) ?? structuredRowsByTable.get(table.tableName) ?? null,
+        options.tableRows?.get(table.tableName) ?? rows,
       );
       return artifacts ? artifacts.map((artifact) => ({ tableName: table.tableName, artifact })) : [];
     });
@@ -802,7 +807,7 @@ export function formatWidgetDataLoadedStatuses(
     const artifactedTables = new Set(tableArtifactEntries.map(({ tableName }) => tableName));
     const allTablesRenderedAsArtifacts =
       displayTables.length > 0 && displayTables.every((table) => artifactedTables.has(table.tableName));
-    const hasNonTabularWidget = !structured;
+    const hasNonTabularWidget = !prepared;
     const shouldUseArtifactsOnly =
       artifacts.length > 0 &&
       ((allTablesRenderedAsArtifacts && !hasNonTabularWidget) || (hasNonTabularWidget && displayTables.length === 0));
@@ -843,32 +848,6 @@ export function formatWidgetDataLoadedStatus(
     details: details.length === 0 ? undefined : details,
     ...(artifacts.length > 0 ? { artifacts } : {}),
   };
-}
-
-function structuredWidgetTables(
-  widgetItems: WidgetItem[],
-): Array<{ table: TableInfo; rows: Record<string, unknown>[]; name: string; uuid: string }> {
-  const out: Array<{ table: TableInfo; rows: Record<string, unknown>[]; name: string; uuid: string }> = [];
-  for (const item of widgetItems) {
-    if (!item.content.trim()) continue;
-    try {
-      const rows = JSON.parse(item.content);
-      if (
-        Array.isArray(rows) &&
-        rows.length > 0 &&
-        rows.every((row) => row && typeof row === "object" && !Array.isArray(row))
-      ) {
-        out.push({
-          table: analyzeTable(item.name, rows as Record<string, unknown>[]),
-          rows: rows as Record<string, unknown>[],
-          name: item.name,
-          uuid: item.uuid,
-        });
-      }
-    } catch {
-    }
-  }
-  return out;
 }
 
 function widgetParams(widget: Widget): Record<string, unknown> {

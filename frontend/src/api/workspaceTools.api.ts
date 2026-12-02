@@ -25,10 +25,12 @@ export async function getWorkspaceTools(): Promise<WorkspaceToolsResponse> {
 export async function prepareWorkspaceToolCall(
   name: string,
   args: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<PreparedWorkspaceToolCall> {
   const resp = await apiClient.post<PreparedWorkspaceToolCall>(
     "/app/workspace-tools/prepare",
     { name, arguments: args },
+    { signal },
   );
   return resp.data;
 }

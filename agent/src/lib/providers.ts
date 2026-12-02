@@ -70,7 +70,12 @@ function providerFor(rawModelId: string): ProviderEntry | undefined {
   return providers.find((p) => rawModelId.startsWith(`${p.prefix}:`));
 }
 
-export function resolveModel(rawModelId: string): LanguageModel {
+export function resolveModel(rawModelId: string, personalOpenAiKey?: string): LanguageModel {
+  if (personalOpenAiKey && rawModelId.startsWith("openai:")) {
+    const provider = createOpenAI({ apiKey: personalOpenAiKey, baseURL: "https://api.openai.com/v1" });
+    const model = provider(rawModelId.slice("openai:".length));
+    return process.env.AGENT_INLINE_TOOL_CALLS === "off" ? model : withInlineToolCalls(model);
+  }
   const provider = providerFor(rawModelId);
   if (!provider) {
     const known = providers.map((p) => `${p.prefix}:`).join(", ");

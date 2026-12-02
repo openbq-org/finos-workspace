@@ -24,12 +24,15 @@ export function CopilotChat() {
   const messagesRef = useRef<HTMLDivElement>(null);
   const isMobile = useMobile((state) => state.isMobile);
 
-  const { copilotSelected, isFullscreen: storeFullscreen } = useShallowCopilotStore(
-    (s) => ({
-      copilotSelected: !!s.selectedCopilot,
-      isFullscreen: s.isFullscreen,
-    }),
-  );
+  const {
+    copilotSelected,
+    currentChat,
+    isFullscreen: storeFullscreen,
+  } = useShallowCopilotStore((s) => ({
+    copilotSelected: !!s.selectedCopilot,
+    currentChat: s.currentChat,
+    isFullscreen: s.isFullscreen,
+  }));
 
   const isFullscreen = storeFullscreen || isMobile;
 
@@ -60,7 +63,7 @@ export function CopilotChat() {
           {!isFullscreen && <CopilotHeader />}
           <AgentConfigDialog />
 
-          <div className="relative flex-1 overflow-hidden px-1">
+          <div key={currentChat} className="relative flex-1 overflow-hidden px-1">
             <CopilotDropzone messagesRef={messagesRef}>
               {isFullscreen ? (
                 <div
@@ -93,13 +96,13 @@ export function CopilotChat() {
                 </div>
               </div>
 
-              <CopilotFooter />
+              <CopilotFooter key={currentChat} />
             </div>
           </div>
         </div>
       </CopilotWrapper>
     ),
-    [messagesRef, isFullscreen, isMobile, dropzoneContentMemo],
+    [currentChat, messagesRef, isFullscreen, isMobile, dropzoneContentMemo],
   );
 
   return copilotSelected ? mainContentMemo : <NoCopilotSelected />;

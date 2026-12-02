@@ -32,8 +32,11 @@ export default function CopilotHumanMessage(props: CopilotHumanMessageProps) {
 
   const addPrompt = useShallowPromptLibraryStore((state) => state.addPrompt);
 
-  const handleSubmitRef = useCopilotContext().handleSubmitRef;
-  const dispatch = useShallowStreamingStore((state) => state.dispatch);
+  const { handleSubmitRef, stopSubmitRef } = useCopilotContext();
+  const { dispatch, loading } = useShallowStreamingStore((state) => ({
+    dispatch: state.dispatch,
+    loading: state.loading,
+  }));
 
   const [editEnabled, setEditEnabled] = useState(false);
   const [prompt, setPrompt] = useState(message?.content);
@@ -41,6 +44,7 @@ export default function CopilotHumanMessage(props: CopilotHumanMessageProps) {
   const handleSendMessage = useCallback(
     (question: string | undefined) => {
       if (!question) return;
+      if (loading) stopSubmitRef.current?.();
       setEditEnabled(false);
       copilot.setTitleNeedsUpdate(copilot.currentChat, true);
       copilot.clearMessagesAfter(message?.timestamp, question);
@@ -52,7 +56,7 @@ export default function CopilotHumanMessage(props: CopilotHumanMessageProps) {
         addHumanMessage: false,
       });
     },
-    [message?.timestamp, copilot, dispatch, handleSubmitRef],
+    [message?.timestamp, copilot, dispatch, loading, handleSubmitRef, stopSubmitRef],
   );
 
   const resendCbRef = useCallbackRef(() => handleSendMessage(prompt));

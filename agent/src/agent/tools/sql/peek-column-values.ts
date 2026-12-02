@@ -1,11 +1,13 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { buildDb, tableNotFoundMessage } from "./db.ts";
+import { queryRows, buildDb, tableNotFoundMessage } from "./db.ts";
 import { NO_TABLES_LOADED_MESSAGE } from "./error-hints.ts";
 import { rejectUnsafeTableName } from "./safety.ts";
 import { getLogger } from "../../../lib/logger.ts";
 import { displaySummarySchema } from "../progress.ts";
 import { runSqlIsolated } from "./isolated.ts";
+import { jsonPreview, SQL_PREVIEW_CHARS } from "../../row-preview.ts";
+import { sanitizeName } from "../../../sql/loader.ts";
 
 const logger = getLogger(["app", "tools", "sql", "peek_column_values"]);
 
@@ -24,13 +26,6 @@ const peekColumnValuesDescription =
   "Show up to 50 unique values from a column. " +
   "Useful for understanding categorical data before filtering with execute_sql.";
 
-function sanitize(name: string): string {
-  return name
-    .replace(/[^a-zA-Z0-9_]/g, "_")
-    .replace(/^(\d)/, "col_$1")
-    .toLowerCase();
-}
-
 interface PeekColumnValuesContext {
   pendingTables: Map<string, Record<string, unknown>[]>;
 }
@@ -43,24 +38,26 @@ export function runPeekColumnValues(
     `peek_column_values entry column=${JSON.stringify(args.column)} table=${args.table_name ?? "(default)"}`,
     {},
   );
-  const { db, loaded } = buildDb(ctx.pendingTables);
+  const { db, loaded, limited } = buildDb(ctx.pendingTables, true);
   try {
-    if (loaded.length === 0) return NO_TABLES_LOADED_MESSAGE;
+    if (loaded.length === 0) return limited.get(args.table_name ?? limited.keys().next().value ?? "") ?? NO_TABLES_LOADED_MESSAGE;
     const target = args.table_name ?? loaded[0].tableName;
     const denyMsg = rejectUnsafeTableName(target);
     if (denyMsg) return denyMsg;
-    if (!loaded.find((t) => t.tableName === target)) {
-      return tableNotFoundMessage(target, loaded);
+    const tInfo = loaded.find((t) => t.tableName === target);
+    if (!tInfo) {
+      return limited.get(target) ?? tableNotFoundMessage(target, loaded);
     }
-    const col = sanitize(args.column);
+    const col = sanitizeName(args.column);
     try {
-      const rows = db
-        .prepare(`SELECT DISTINCT "${col}" FROM "${target}" LIMIT ${MAX_VALUES}`)
-        .all() as Record<string, unknown>[];
-      const values = rows.map((r) => Object.values(r)[0]);
+      const query = queryRows(db, `SELECT DISTINCT "${col}" FROM "${target}" LIMIT ?`, MAX_VALUES + 1);
+      const values = query.map((row) => Object.values(row)[0]);
+      const { json, shown, total } = jsonPreview(values, MAX_VALUES, SQL_PREVIEW_CHARS);
+      const note = shown < total ? "; additional values omitted" : "";
       return (
-        `Column "${col}" in "${target}" — ${values.length} unique values (max ${MAX_VALUES} shown):\n` +
-        JSON.stringify(values, null, 2)
+        (limited.has(target) ? `Preview of the first ${tInfo.rowCount} rows. ${limited.get(target)}\n` : "") +
+        `Column "${col}" in "${target}" — ${shown} unique values shown (max ${MAX_VALUES} shown${note}):\n` +
+        json
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

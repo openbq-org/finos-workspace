@@ -10,7 +10,6 @@ import {
   useState,
 } from "react";
 import { useParams } from "react-router-dom";
-import { fetchDefaultAgent } from "~/api/auth.api";
 import useIsMobile from "~/hooks/useIsMobile";
 import {
   type Copilot,
@@ -42,6 +41,7 @@ import {
 import { Switch } from "../ds/atoms/Switch";
 import Icon from "../Icon";
 import Tooltip from "../Tooltip";
+import { useBuiltinAgentDescriptor } from "./hooks/useBuiltinAgentDescriptor";
 import { useCopilotContextSuggestions } from "./hooks/useCopilotAddToContext";
 import { McpToolsButton } from "./McpToolsButton";
 
@@ -93,23 +93,12 @@ export function CopilotContext() {
     initializeCustomFeatures?.(selectedCopilot?.features || {});
   }, [selectedCopilot?.features]);
 
+  const builtin = useBuiltinAgentDescriptor(!selectedCopilot?.holderUuid);
   useEffect(() => {
-    const ctrl = new AbortController();
-
-    async function hydrateDefaultAgentFeatures() {
-      try {
-        const ada = await fetchDefaultAgent(ctrl.signal);
-        if (!ada) return;
-        ada.id = "default-copilot";
-
-        setSelectedCopilot?.({ ...selectedCopilot, ...ada });
-      } catch (_) {}
+    if (builtin && !selectedCopilot?.holderUuid) {
+      setSelectedCopilot({ ...selectedCopilot, ...builtin, id: "default-copilot" });
     }
-
-    if (!selectedCopilot?.holderUuid) hydrateDefaultAgentFeatures();
-
-    return () => ctrl.abort();
-  }, [selectedCopilot?.holderUuid]);
+  }, [builtin, selectedCopilot?.holderUuid]);
 
   const handleOnButtonClick = useCallback(
     (e: ReactMouseEvent<HTMLButtonElement>) => {
@@ -460,6 +449,9 @@ function SettingsContent() {
     toggleCustomFeature: state.toggleCustomFeature,
     setCustomFeatureValue: state.setCustomFeatureValue,
     selectedCopilot: state.selectedCopilot,
+    pickedModel:
+      state.selectedCopilot && state.getSelectedModelForAgent(state.selectedCopilot.id),
+    setSelectedModelForAgent: state.setSelectedModelForAgent,
   }));
   const access = useCopilotAccessStore((s) => s.access);
   const settingModels = useMemo(
@@ -492,14 +484,21 @@ function SettingsContent() {
 
   const handleSetCustomFeatureValue = useCallback(
     (key: string, label: string, value: string) => {
-      copilot.setCustomFeatureValue?.(key, value);
+      if (key === MODEL_SETTING && settingModels.length && copilot.selectedCopilot)
+        copilot.setSelectedModelForAgent(copilot.selectedCopilot.id, value);
+      else copilot.setCustomFeatureValue?.(key, value);
       showNotification({
         id: `copilot-feature-set-${key}`,
         message: `${label} updated`,
         toastType: "info",
       });
     },
-    [copilot.setCustomFeatureValue],
+    [
+      copilot.setCustomFeatureValue,
+      copilot.setSelectedModelForAgent,
+      copilot.selectedCopilot,
+      settingModels,
+    ],
   );
 
   return (
@@ -537,7 +536,8 @@ function SettingsContent() {
                   access,
                   agentId,
                   settingModels,
-                  String(copilot.customFeatureStates?.[key] ?? ""),
+                  copilot.pickedModel ??
+                    String(copilot.customFeatureStates?.[key] ?? val.default ?? ""),
                 ) ?? ""
               }
               onChange={handleSetCustomFeatureValue}
@@ -695,7 +695,11 @@ const CustomFeatureSelect = memo((props: CustomFeatureSelectProps) => {
           {label}
         </HintLabel>
         <SelectRoot value={value} onValueChange={handleChange}>
-          <SelectTrigger size="sm" className="text-xs min-w-0 flex-1">
+          <SelectTrigger
+            aria-label={label}
+            size="sm"
+            className="text-xs min-w-0 flex-1"
+          >
             <SelectValue placeholder={meta?.placeholder || "Select..."} />
           </SelectTrigger>
           <SelectContent>

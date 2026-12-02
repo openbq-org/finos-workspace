@@ -37,7 +37,9 @@ vi.mock("~/lib/utils", () => ({
 }));
 
 vi.mock("~/components/AI", () => ({
-  Artifact: () => <div>Artifact</div>,
+  Artifact: ({ artifact }: { artifact: { content?: string } }) => (
+    <div>Artifact {artifact.content}</div>
+  ),
   Table: ({ content }: { content: Record<string, unknown> }) => (
     <div>{JSON.stringify(content)}</div>
   ),
@@ -74,7 +76,7 @@ vi.mock("~/components/AI/hooks/useGetAppWidgets", () => ({
 import { useShallowAppWidgetsStore } from "~/components/AI/hooks/useGetAppWidgets";
 import type { WidgetT } from "~/components/types";
 import { useShallowAppStore } from "~/lib/state/app";
-import { useShallowCopilotStore } from "~/lib/state/copilot";
+import { type Chat, useShallowCopilotStore } from "~/lib/state/copilot";
 import { useShallowCopilotDataStore } from "~/lib/state/copilotData";
 import { partial, stubStoreState } from "../../mocks";
 
@@ -156,6 +158,32 @@ describe("Citation", () => {
     stubStoreState(useShallowAppWidgetsStore, {
       getAppWidget: vi.fn(() => widgetDefinition),
     });
+  });
+
+  it("shows the referenced chat artifact in place of dashboard widget actions", () => {
+    const artifact = { type: "html" as const, uuid: "a1", content: "Previous report" };
+    stubStoreState(useShallowCopilotStore, {
+      getCurrentChat: () => partial<Chat>({ uuid: "c1", artifacts: [artifact] }),
+    });
+    render(
+      <Citation
+        index={0}
+        content={{
+          id: "source",
+          signature: "",
+          source_info: {
+            type: "widget",
+            origin: "Workspace",
+            widget_id: "chat-artifact:c1:a1",
+            name: "Report",
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText("Artifact Previous report")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add widget to dashboard" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows add widget to dashboard when widget uuid matches but input args differ", () => {

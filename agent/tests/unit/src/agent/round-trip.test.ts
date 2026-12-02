@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import { expect } from "expect";
+import { getLogger } from "@logtape/logtape";
 import type { ModelMessage } from "ai";
 import { injectFromReboot, injectWidgetData, type RoundTripContext } from "../../../../src/agent/round-trip.ts";
 import type {
@@ -42,9 +43,9 @@ describe("injectWidgetData — same widget, different params", () => {
     };
   }
 
-  it("keeps each param's dataset queryable instead of clobbering one table", () => {
+  it("keeps each param's dataset queryable instead of clobbering one table", async () => {
     const ctx = emptyCtx();
-    injectWidgetData(
+    await injectWidgetData(
       [priceItem("AAPL", 189.99), priceItem("MSFT", 430.32), priceItem("NVDA", 113.9)],
       ctx,
     );
@@ -57,10 +58,23 @@ describe("injectWidgetData — same widget, different params", () => {
     expect(closes).toContain(113.9);
   });
 
-  it("reuses one table when the same widget is loaded with identical params", () => {
+  it("reuses one table when the same widget is loaded with identical params", async () => {
     const ctx = emptyCtx();
-    injectWidgetData([priceItem("AAPL", 189.99), priceItem("AAPL", 190.5)], ctx);
+    await injectWidgetData([priceItem("AAPL", 189.99), priceItem("AAPL", 190.5)], ctx);
     expect(ctx.pendingTables.size).toBe(1);
+  });
+
+  it("keeps large nested cells and late rows in SQL storage while bounding the model preview", async () => {
+    const ctx = emptyCtx();
+    const largeCell = { values: ["x".repeat(100_000), "private tail"] };
+    const rows = Array.from({ length: 10_000 }, (_, id) => ({ id, note: id === 0 ? largeCell : "ok" }));
+    await injectWidgetData([{ name: "Records", uuid: "records", content: JSON.stringify(rows) }], ctx);
+    const modelText = JSON.stringify(ctx.messages);
+    expect(modelText.length).toBeLessThan(8_000);
+    expect(modelText).not.toContain("private tail");
+    expect(modelText).toContain("Showing 0 of 10000 rows");
+    expect(ctx.pendingTables.get("records")?.[0].note).toEqual(largeCell);
+    expect(ctx.pendingTables.get("records")?.at(-1)?.id).toBe(9999);
   });
 });
 
@@ -289,6 +303,19 @@ describe("injectFromReboot — MCP results", () => {
     );
     expect(JSON.stringify(events[0].data)).not.toContain('"results"');
     expect(JSON.stringify(events[0].data)).not.toContain("1780344528097");
+  });
+
+  it("labels the number of returned rows omitted from a tool's output table", async () => {
+    const rows = Array.from({ length: 125 }, (_, id) => ({ id }));
+    const events = await drain(injectFromReboot({
+      role: "tool",
+      function: "execute_agent_tool",
+      input_arguments: { server_id: "example", tool_name: "get_records" },
+      data: [{ items: [{ content: JSON.stringify({ results: rows }) }] }],
+    }, emptyCtx()));
+    const [artifact] = events[0].data.artifacts as Array<Record<string, unknown>>;
+    expect(artifact.content).toContain("<caption>Showing 100 of 125 returned rows</caption>");
+    expect(tableRows(artifact)).toHaveLength(100);
   });
 
   it("renders single-object JSON MCP output as a one-row table artifact", async () => {
@@ -959,7 +986,7 @@ describe("injectFromReboot — widget data", () => {
     expect(injected).toContain("Preview with queryable column names");
     expect(injected).toContain('"renewable_energy_percent": 12');
     expect(injected).not.toContain('"Renewable_Energy_Percent": 12');
-    expect(injected).toContain("call peek_table before execute_sql or create_artifact");
+    expect(injected).toContain("call peek_table before querying or displaying rows");
     expect(injected).toContain("Never infer a column from the table/display name");
   });
 
@@ -1079,7 +1106,8 @@ describe("injectFromReboot — widget data", () => {
     expect(JSON.stringify(events[1].data)).not.toContain("Renewable energy share improved steadily.");
   });
 
-  it("forwards empty widget data bridge results to the next model turn", async () => {
+  it("forwards empty widget data bridge results to the next model turn", async (t) => {
+    const log = t.mock.method(getLogger(["app", "round-trip"]), "warn", () => {});
     const widget: Widget = {
       uuid: "fred-series",
       origin: "Open Data Platform",
@@ -1124,6 +1152,10 @@ describe("injectFromReboot — widget data", () => {
     expect(injected).not.toContain("Do not retry the same get_widget_data call");
     expect(injected).toContain('"frequency": "monthly"');
     expect(injected).toContain("Invalid transform: none");
+    expect(log.mock.calls[0].arguments).toEqual([
+      "get_widget_data returned no usable widget content",
+      { resultCount: 1, removedTableCount: 0 },
+    ]);
   });
 
   it("surfaces bridge content errors for empty widget data loads", async () => {

@@ -1,4 +1,4 @@
-import { type MouseEvent, useMemo, useRef } from "react";
+import { type MouseEvent, useCallback, useMemo, useRef } from "react";
 import { FooterLink, UploadedFile } from "~/components/General/UploadedFile";
 import { useCallbackRef } from "~/hooks/useRefHooks";
 import { COPILOT_ACCEPTED_EXTENSIONS } from "~/lib/constants";
@@ -12,12 +12,7 @@ import Tooltip from "../Tooltip";
 import CopilotSwitcher from "./CopilotSwitcher";
 import { useDictation } from "./hooks/useDictation";
 import { useEnhancePrompt } from "./hooks/useEnhancePrompt";
-import {
-  StreamingStatus,
-  useLocalCommand,
-  useShallowStreamingStore,
-} from "./hooks/useStreaming";
-import { dispatchCopilotCommand } from "./hooks/utils";
+import { useLocalCommand, useShallowStreamingStore } from "./hooks/useStreaming";
 import ModelPicker from "./ModelPicker";
 import PromptSuggestions from "./PromptSuggestions";
 import TextArea from "./TextArea";
@@ -30,7 +25,7 @@ export default function CopilotFooter() {
       (mayUpload || s.selectedCopilot?.id !== "default-copilot"),
   );
 
-  const handleSubmitRef = useCopilotContext().handleSubmitRef;
+  const { handleSubmitRef, stopSubmitRef } = useCopilotContext();
   const { limitReached, loading, files, dispatch } = useShallowStreamingStore((s) => ({
     limitReached: s.limitReached,
     loading: s.loading,
@@ -50,10 +45,12 @@ export default function CopilotFooter() {
 
   const selectedCopilot = useShallowCopilotStore((s) => s.selectedCopilot);
   const speechToTextFF = Boolean(selectedCopilot?.features?.["speech-to-text"]);
-  const onDictated = useCallbackRef((text: string) =>
-    dispatchCopilotCommand((prev) =>
-      prev.trim() ? `${prev.trimEnd()} ${text}` : text,
-    ),
+  const onDictated = useCallback(
+    (text: string) =>
+      dispatch({
+        command: (prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text),
+      }),
+    [dispatch],
   );
   const dictation = useDictation(selectedCopilot, onDictated);
   const recording = dictation.state === "recording";
@@ -107,10 +104,8 @@ export default function CopilotFooter() {
 
   const onSendClick = useCallbackRef((e: MouseEvent) => {
     e.preventDefault();
-    if (isPromptEmpty && !loading) return;
-    if (hasPendingFiles && !loading) return;
-    if (loading) dispatch(StreamingStatus.STOPPED);
-
+    if (loading) return stopSubmitRef.current?.();
+    if (limitReached || isPromptEmpty || hasPendingFiles) return;
     handleSubmitRef.current?.({ question: prompt });
   });
 
@@ -120,7 +115,7 @@ export default function CopilotFooter() {
 
     try {
       const enhancedText = await enhancePrompt(prompt);
-      dispatchCopilotCommand(enhancedText);
+      dispatch({ command: enhancedText });
     } catch (error) {
       console.error("Failed to enhance prompt:", error);
     }
@@ -240,11 +235,12 @@ export default function CopilotFooter() {
 
               <Button
                 id="send-copilot-message"
+                aria-label={loading ? "Stop response" : "Send message"}
                 icon={true}
                 size="sm"
                 onClick={onSendClick}
                 disabled={
-                  limitReached || ((isPromptEmpty || hasPendingFiles) && !loading)
+                  !loading && (limitReached || isPromptEmpty || hasPendingFiles)
                 }
                 variant="primary"
               >

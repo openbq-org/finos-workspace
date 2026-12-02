@@ -12,6 +12,7 @@ type ExecuteAgentTool = (
   serverId: string,
   toolName: string,
   parameters?: Record<string, unknown>,
+  signal?: AbortSignal,
 ) => Promise<CopilotDataT[]>;
 
 interface WidgetCitation {
@@ -86,19 +87,29 @@ export function useMcpExecutor() {
   }));
 
   const executeAgentTool = useCallback<ExecuteAgentTool>(
-    async (serverId, toolName, parameters) => {
-      const [serverName, ...toolNameParts] = toolName.split("_");
-      const actualToolName = toolNameParts.join("_");
-
-      if (!(serverId && actualToolName))
-        throw new Error(`Invalid tool name format: ${toolName}`);
-
+    async (serverId, toolName, parameters, signal) => {
+      signal?.throwIfAborted();
       const { getServerById, getMCPConnection } = mcpToolsStore;
       const mcpConnection = getMCPConnection(serverId);
       const server = getServerById(serverId);
+      const prefix = server ? `${server.name}_` : "";
+      const separator = toolName.indexOf("_");
+      const unqualified =
+        prefix && toolName.startsWith(prefix)
+          ? toolName.slice(prefix.length)
+          : separator >= 0
+            ? toolName.slice(separator + 1)
+            : "";
+      const calledTool =
+        server?.tools.find((tool) => `${server.name}_${tool.id}` === toolName) ??
+        server?.tools.find((tool) => tool.id === toolName) ??
+        server?.tools.find((tool) => tool.id === unqualified);
+      const actualToolName = calledTool?.id ?? unqualified;
+      if (!(serverId && actualToolName))
+        throw new Error(`Invalid tool name format: ${toolName}`);
 
       try {
-        if (!server) throw new Error(`Server not found: ${serverName}`);
+        if (!server) throw new Error(`Server not found: ${serverId}`);
 
         if (!server.enabled) {
           throw new Error(
@@ -128,7 +139,6 @@ export function useMcpExecutor() {
           );
         }
 
-        const calledTool = server.tools.find((t) => t.id === actualToolName);
         if (calledTool && !calledTool.enabled) {
           throw new Error(
             `Tool ${actualToolName} is disabled. Enable it in the MCP Tools dialog to use it.`,
@@ -142,9 +152,16 @@ export function useMcpExecutor() {
         while (retryCount < maxRetries) {
           try {
             const safeParameters = parameters || {};
-            result = await mcpConnection.callTool(actualToolName, safeParameters);
+            signal?.throwIfAborted();
+            result = await mcpConnection.callTool(
+              actualToolName,
+              safeParameters,
+              signal,
+            );
+            signal?.throwIfAborted();
             break;
           } catch (error) {
+            signal?.throwIfAborted();
             if (
               toError(error).message.includes("not ready") &&
               retryCount < maxRetries - 1
@@ -304,6 +321,7 @@ export function useMcpExecutor() {
 
         return [{ items: [{ content }], extra_citations: extraCitations }];
       } catch (error) {
+        signal?.throwIfAborted();
         console.error(`[MCP Executor] Tool execution failed for ${toolName}:`, error);
 
         return [getErrorContent(toolName, server?.name || serverId, toError(error))];

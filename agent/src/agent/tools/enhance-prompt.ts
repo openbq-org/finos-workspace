@@ -1,6 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { singleShotLlm } from "../../lib/llm.ts";
+import { singleShotLlm, type SingleShotModel } from "../../lib/llm.ts";
 import { getLogger } from "../../lib/logger.ts";
 
 const logger = getLogger(["app", "tools", "enhance_prompt"]);
@@ -23,7 +23,7 @@ export const enhancePromptDescription =
 
 export type EnhancePromptArgs = z.infer<typeof enhancePromptSchema>;
 
-export async function runEnhancePrompt(args: EnhancePromptArgs): Promise<string> {
+export async function runEnhancePrompt(args: EnhancePromptArgs, model?: SingleShotModel): Promise<string> {
   const startedAt = Date.now();
   logger.info("enhance_prompt entry", {
     reasoning: args.reasoning.slice(0, 200),
@@ -37,7 +37,7 @@ export async function runEnhancePrompt(args: EnhancePromptArgs): Promise<string>
     `Original query: ${args.query}\n` +
     `Why it needs sharpening: ${args.reasoning}\n\n` +
     "Enhanced query:";
-  const enhanced = await singleShotLlm(prompt, { maxTokens: 256, functionId: "tool.enhance-prompt" });
+  const enhanced = await singleShotLlm(prompt, { ...model, maxTokens: 256, functionId: "tool.enhance-prompt" });
   logger.info("enhance_prompt exit", {
     ms: Date.now() - startedAt,
     chars: enhanced.length,
@@ -45,10 +45,10 @@ export async function runEnhancePrompt(args: EnhancePromptArgs): Promise<string>
   return enhanced;
 }
 
-export function makeEnhancePromptTool() {
+export function makeEnhancePromptTool(model?: SingleShotModel) {
   return tool({
     description: enhancePromptDescription,
     inputSchema: enhancePromptSchema,
-    execute: async (args) => runEnhancePrompt(args as EnhancePromptArgs),
+    execute: async (args) => runEnhancePrompt(args, model),
   });
 }

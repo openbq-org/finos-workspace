@@ -36,9 +36,10 @@ export function useGetAppWidgets() {
 
   const setBackendNameToWidgetMap = useShallowAppWidgetsStore((s) => s.setAppWidgets);
 
+  const vizHandlers = usePluginRegistryStore((s) => s.vizHandlers);
   const customBackendWidgets = useMemo(
-    () => apiSourcesToWidgets(apiSources),
-    [apiSources],
+    () => apiSourcesToWidgets(apiSources, new Set(Object.keys(vizHandlers))),
+    [apiSources, vizHandlers],
   );
 
   const sharedUserApps = useShallowUserAppsStore((s) => s.getAllSharedUserApps());
@@ -193,11 +194,14 @@ export function useShallowAppWidgetsStore<T>(
   return useGetWidgetsStore(useShallow(selector), (prev, next) => isEqual(prev, next));
 }
 
-function apiSourcesToWidgets(apiSources: Source[]): WidgetT[] {
+export function apiSourcesToWidgets(
+  apiSources: Source[],
+  pluginTypes: ReadonlySet<string>,
+): WidgetT[] {
   const customBackendWidgets = apiSources
     .filter((elem) => elem.id !== "root" && elem.widgets)
     .flatMap((source) => {
-      return convertAdvancedBackend(source);
+      return convertAdvancedBackend(source, pluginTypes);
     });
   return customBackendWidgets as WidgetT[];
 }

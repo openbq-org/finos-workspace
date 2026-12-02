@@ -73,7 +73,7 @@ export function createApp(services: Services): Hono<AppEnv> {
     "*",
     cors({
       origin: config.corsOrigins === "*" ? "*" : config.corsOrigins,
-      exposeHeaders: ["X-Trace-Id", "X-Completion-Id"],
+      exposeHeaders: ["X-Trace-Id", "X-Completion-Id", "X-Copilot-Billing"],
     }),
   );
 

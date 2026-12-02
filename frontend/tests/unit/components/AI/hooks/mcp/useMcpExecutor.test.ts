@@ -352,6 +352,24 @@ describe("useMcpExecutor", () => {
   });
 
   describe("successful tool execution", () => {
+    it("preserves the canonical tool ID when the server display name contains underscores", async () => {
+      const connection = createMockConnection();
+      setupStore(
+        createMockServer({
+          name: "risk_data",
+          tools: [{ id: "get_quote", name: "Quote", enabled: true }],
+        }),
+        connection,
+      );
+      const execute = await getExecutor();
+      const signal = new AbortController().signal;
+      await execute("server-1", "risk_data_get_quote", {}, signal);
+      await execute("server-1", "get_quote", {}, signal);
+      expect(connection.callTool).toHaveBeenCalledTimes(2);
+      expect(connection.callTool).toHaveBeenNthCalledWith(1, "get_quote", {}, signal);
+      expect(connection.callTool).toHaveBeenNthCalledWith(2, "get_quote", {}, signal);
+    });
+
     it("should return content from callTool response", async () => {
       const connection = createMockConnection({
         callTool: vi.fn().mockResolvedValue({

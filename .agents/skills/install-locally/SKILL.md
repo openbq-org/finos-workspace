@@ -132,7 +132,7 @@ Services: `mysql`, `valkey`, `init`, `api` (8000), `worker`, `web` (3000), `agen
 
 ## Turn on the agent (built-image stack)
 
-1. In `agent/.env`, set `DEFAULT_MODEL=<provider>:<model>` and that provider's key: `openai` with `OPENAI_API_KEY`, `openrouter` with `OPENROUTER_API_KEY`, `groq` with `GROQ_API_KEY`, `nvidia` with `NVIDIA_API_KEY`, or `ollama` with `OLLAMA_BASE_URL=http://host.docker.internal:11434/api` (Docker Desktop). Optional: `AGENT_MODELS` (comma-separated extra `<provider>:<model>` choices), `AGENT_EMBED_MODEL` (document search).
+1. In `agent/.env`, set `DEFAULT_MODEL=<provider>:<model>` and that provider's key: `openai` with `OPENAI_API_KEY`, `openrouter` with `OPENROUTER_API_KEY`, `groq` with `GROQ_API_KEY`, `nvidia` with `NVIDIA_API_KEY`, or `ollama` with `OLLAMA_BASE_URL=http://host.docker.internal:11434/api` (Docker Desktop). `AGENT_MODELS` offers additional chat models. Configure search separately with `AGENT_EMBED_MODEL` for text, `AGENT_IMAGE_EMBED_MODEL` for pixels, `AGENT_VISION_MODEL` for visual transcription and `AGENT_RERANK_MODEL` for candidate relevance. Both agent services read this environment.
 2. Recreate the agent containers.
    ```bash
    docker compose up -d

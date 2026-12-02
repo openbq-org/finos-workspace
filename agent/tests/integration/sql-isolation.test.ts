@@ -11,7 +11,7 @@ function tools(rows: Record<string, unknown>[] = [{ a: 1 }, { a: 2 }, { a: 3 }])
   const set: Tools = makeSqlTools({ pendingTables, artifactQueue });
   const call = async (name: string, args: unknown) =>
     String(await (set[name] as unknown as { execute: (a: unknown, o: unknown) => Promise<unknown> }).execute(args, { toolCallId: "1", messages: [] }));
-  return { call, artifactQueue };
+  return { call, artifactQueue, pendingTables };
 }
 
 let saved: string | undefined;
@@ -146,9 +146,26 @@ describe("the tools still do their work", () => {
 });
 
 describe("a table that is very large", () => {
-  it("is loaded up to 200,000 rows", { timeout: 30_000 }, async () => {
-    const { call } = tools(Array.from({ length: 200_050 }, (_, i) => ({ a: i })));
+  it("queries all rows at the limit and leaves independent smaller tables available", { timeout: 30_000 }, async () => {
+    process.env.AGENT_SQL_TIMEOUT_MS = "10000";
+    const { call, pendingTables } = tools(Array.from({ length: 200_000 }, (_, a) => ({ a })));
+    expect(await call("execute_sql", { sql: "SELECT max(a) AS last FROM t" })).toContain('"last": 199999');
+    pendingTables.get("t")!.push({ a: 200_000 });
+    pendingTables.set("small", [{ value: 7 }]);
+    expect(await call("execute_sql", { sql: "SELECT value FROM small" })).toContain('"value": 7');
+    expect(await call("execute_sql", { sql: "SELECT * FROM small JOIN t ON small.value=t.a" })).toContain("200001 source rows");
+  });
+
+  it("refuses incomplete aggregates and artifacts and labels previews", { timeout: 30_000 }, async () => {
+    process.env.AGENT_SQL_TIMEOUT_MS = "10000";
+    const { call, artifactQueue } = tools(Array.from({ length: 200_050 }, (_, i) => ({ a: i })));
     const out = await call("execute_sql", { sql: "SELECT count(*) AS n FROM t" });
-    expect(out).toContain('"n": 200000');
+    expect(out).toContain("200050 source rows");
+    expect(out).toContain("0 rows loaded for SQL");
+    expect(out).not.toContain('"n":');
+    const artifact = await call("create_artifact", { sql: "SELECT sum(a) FROM t", artifact: { type: "table", name: "Total", description: "total" } });
+    expect(artifact).toContain("200050 source rows");
+    expect(artifactQueue).toHaveLength(0);
+    expect(await call("peek_table", { table_name: "t", limit: 2 })).toContain("Preview of the first 200000 rows");
   });
 });

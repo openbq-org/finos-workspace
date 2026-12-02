@@ -39,8 +39,6 @@ export default function ChatSelection() {
     titleMaxWidth: 200,
     editChat: null as ChatMatch | null,
   });
-  const loading = useShallowStreamingStore((state) => state.loading);
-
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const updateDimensions = useCallback(() => {
@@ -140,6 +138,7 @@ export default function ChatSelection() {
             variant="outlined"
             size="sm"
             role="combobox"
+            aria-label={`Select chat, ${currentChatLabel}`}
             className={cn(
               "px-0",
               "text-xs text-ds-text-body _copilot_area_button",
@@ -147,10 +146,8 @@ export default function ChatSelection() {
               {
                 "w-full justify-center": isFullscreen,
                 "min-w-0 flex-1 max-w-full justify-between": !isFullscreen,
-                "opacity-50": loading,
               },
             )}
-            disabled={loading}
           >
             <div className="flex items-center min-w-0 p-0 gap-1">
               <Tooltip message={currentChatLabel}>
@@ -203,6 +200,7 @@ function highlightText(text: string, terms: string[]) {
 type ChatItemProps = {
   chat: ChatMatch;
   totalChats: number;
+  onClose: () => void;
   setEditChat?: (chat: ChatMatch) => void;
   searchTerms?: string[];
   isSelected?: boolean;
@@ -214,6 +212,7 @@ const ChatItem = memo((props: ChatItemProps) => {
   const {
     chat,
     totalChats,
+    onClose,
     setEditChat,
     searchTerms,
     isSelected,
@@ -231,20 +230,24 @@ const ChatItem = memo((props: ChatItemProps) => {
       removeChat: state.removeChat,
     }));
 
-  const dispatch = useShallowStreamingStore((state) => state.dispatch);
+  const loading = useShallowStreamingStore((state) => state.loading, chat.uuid);
   const clearSelectedWidgets = useShallowCopilotDataStore(
     (state) => state.clearSelectedWidgets,
   );
 
-  const handleChatSelection = useCallback(
-    async (e: ReactMouseEvent<HTMLButtonElement> | number) => {
-      if (typeof e !== "number") await loadChatData(chat.uuid);
-      else setCurrentChat(e);
-      dispatch({ files: [] });
-      clearSelectedWidgets();
-    },
-    [chat.createdAt, setCurrentChat, loadChatData, clearSelectedWidgets],
-  );
+  const handleChatSelection = useCallback(async () => {
+    await loadChatData(chat.uuid);
+    if (useCopilotStore.getState().currentChat !== chat.createdAt) return;
+    if (chat.createdAt !== currentChat) clearSelectedWidgets();
+    onClose();
+  }, [
+    chat.uuid,
+    chat.createdAt,
+    currentChat,
+    loadChatData,
+    clearSelectedWidgets,
+    onClose,
+  ]);
 
   const handleExport = useCallback(
     (e: ReactMouseEvent<HTMLSpanElement>) => {
@@ -271,6 +274,7 @@ const ChatItem = memo((props: ChatItemProps) => {
     <div className="flex gap-1 items-center" key={`row-${chat.uuid}`}>
       <button
         ref={buttonRef}
+        data-chat-uuid={chat.uuid}
         className={cn(
           "flex w-full items-center justify-between text-left",
           "hover:bg-general-bg-primary-hover px-2 py-1.5 rounded-sm group",
@@ -294,6 +298,9 @@ const ChatItem = memo((props: ChatItemProps) => {
               {highlightedText}
             </span>
           </Tooltip>
+          {loading && (
+            <span className="shrink-0 text-xs text-ds-text-caption">Generating</span>
+          )}
         </span>
         <div
           className="hidden items-center gap-2 group-hover:flex
@@ -326,7 +333,8 @@ const ChatItem = memo((props: ChatItemProps) => {
                 }
                 removeChat(chat.createdAt);
                 if (chat?.createdAt === currentChat) {
-                  handleChatSelection(0);
+                  setCurrentChat(0);
+                  clearSelectedWidgets();
                 }
               }}
             >
@@ -596,6 +604,7 @@ const ChatItems = memo((props: ChatItemsProps) => {
                     <ChatItem
                       chat={row.chat}
                       totalChats={totalChats}
+                      onClose={onClose}
                       setEditChat={setEditChat}
                       clearSelection={clearSelection}
                       searchTerms={searchTerms}

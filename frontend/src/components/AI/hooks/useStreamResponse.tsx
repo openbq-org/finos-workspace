@@ -1,9 +1,6 @@
-import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { useLocalStorage } from "usehooks-ts";
-import { useCallbackRef } from "~/hooks/useRefHooks";
 import { useCopilotContext } from "~/lib/contexts/CopilotChatContext";
 import { getConfig } from "~/lib/runtimeConfig";
 import { fetchAgent } from "~/lib/state/agentToken";
@@ -23,6 +20,7 @@ import {
   type CopilotFile,
   type CopilotFunctionCallError,
   type Message,
+  type PluginArtifactT,
   type SystemSSEContent,
   type ToolMessage,
   useCopilotStore,
@@ -47,25 +45,21 @@ import {
 import { useMcpExecutor } from "./mcp/useMcpExecutor";
 import { useAiFetchRequestInit, type XHeadersT } from "./useAiFetchRequestInit";
 import { useCreateSkillFromConversation } from "./useCreateSkillFromConversation";
+import {
+  pluginArtifactWidgetParams,
+  useCreateWidgetFromArtifact,
+} from "./useCreateWidgetFromArtifact";
 import { useFunctionCall } from "./useFunctionCall";
 import { useManageNavigationBar } from "./useManageNavigationBar";
 import useQueriesLeft from "./useQueriesLeft";
 import {
+  getChatStreamingState,
+  isAnyChatLoading,
   ResetState,
-  type StreamingData,
-  type StreamingState,
-  StreamingStatus,
-  useShallowStreamingStore,
   useStreamingHooks,
-  useStreamingStore,
 } from "./useStreaming";
 import { useWorkspaceToolExecutor } from "./useWorkspaceToolExecutor";
-import {
-  dispatchCopilotCommand,
-  normalizeCitations,
-  partitionFilesOnSend,
-  withoutCitedWidgets,
-} from "./utils";
+import { normalizeCitations, partitionFilesOnSend, withoutCitedWidgets } from "./utils";
 
 export type CopilotSubmitParams = {
   question?: string;
@@ -108,24 +102,37 @@ const createFunctionCallMessages = (
   return { aiMessage, toolMessage };
 };
 
-function useStreamResponse(stopSubmit: () => void) {
+type StreamTurn = XHeadersT & {
+  chatUuid: string;
+  usedPersonalOpenAiKey?: boolean;
+  selectedSkills?: SkillPayload[];
+  runtime: {
+    copilotId: string;
+    partial: (StreamAccumulator & { copilotId: string }) | null;
+    suggestions: string[] | null;
+    citations: CitationT[];
+    handleEvent: (props: HandleEventProps) => Promise<StreamAccumulator>;
+  };
+};
+
+const runtimes = new WeakMap<AbortController, StreamTurn["runtime"]>();
+
+function responseBilling(response: Response): boolean | undefined {
+  const billing = response.headers.get("X-Copilot-Billing");
+  if (billing === "personal-openai") return true;
+  if (billing === "workspace") return false;
+  return undefined;
+}
+
+function checkTurn(turn: StreamTurn, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (!useCopilotStore.getState().getChat(turn.chatUuid))
+    throw new DOMException("Chat was removed", "AbortError");
+}
+
+function useStreamResponse() {
   const navigate = useNavigate();
   const { id: currentDashboard } = useParams();
-  const commandRef = useCopilotContext().commandRef;
-  const [limitReached, abortController, streamingStatus, dispatch] =
-    useShallowStreamingStore((s) => [
-      s.limitReached,
-      s.abortController,
-      s.streamingStatus,
-      s.dispatch,
-    ]);
-
-  const [_, setStreamedData] = useLocalStorage("streamedData", "");
-  const [__, setStreamedCitations] = useLocalStorage<CitationT[]>(
-    "streamedCitations",
-    [],
-  );
-
   const aiEnhancements = useShallowThemeStore((state) => state.aiEnhancements);
 
   const queriesLeft = useQueriesLeft()?.queriesLeft;
@@ -143,6 +150,8 @@ function useStreamResponse(stopSubmit: () => void) {
     addMessage: s.addMessage,
     removeMessages: s.removeMessages,
     getCurrentChat: s.getCurrentChat,
+    getChat: s.getChat,
+    orchestrationModeEnabled: s.orchestrationModeEnabled,
     updateCopilotLabelAndSetTitleNeedsUpdate:
       s.updateCopilotLabelAndSetTitleNeedsUpdate,
   }));
@@ -169,13 +178,6 @@ function useStreamResponse(stopSubmit: () => void) {
 
   const createSkillFromConversation = useCreateSkillFromConversation();
 
-  const resolveStreamRef = useRef<(() => void) | null>(null);
-  const handleEventRef =
-    useRef<(props: HandleEventProps) => Promise<StreamAccumulator>>(undefined);
-
-  const pendingMcpCitationsRef = useRef<CitationT[]>([]);
-
-  const pendingSuggestionsRef = useRef<string[] | null>(null);
   const focusInputRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const autoOpenAppArtifact = useCallback(
@@ -207,32 +209,60 @@ function useStreamResponse(stopSubmit: () => void) {
     [addTab, navigate, currentDashboard, apiSources],
   );
 
+  const { createWidgetWithMetadata } = useCreateWidgetFromArtifact();
+
+  const autoAddPluginArtifact = useCallback(
+    (artifact: PluginArtifactT, chatUuid: string) => {
+      void createWidgetWithMetadata(pluginArtifactWidgetParams(artifact, chatUuid), {
+        name: artifact.name ?? "",
+        description: artifact.description ?? "",
+      });
+    },
+    [createWidgetWithMetadata],
+  );
+
   const updateCopilotTitle = useCallback(
-    async (xTraceId: string) => {
-      const { titleManuallyUpdated, titleNeedsUpdate, messages } =
-        copilot.getCurrentChat();
+    async (xTraceId: string, chatUuid: string, signal: AbortSignal) => {
+      const chat = copilot.getChat(chatUuid);
+      if (!chat) return;
+      const { uuid, titleManuallyUpdated, titleNeedsUpdate, messages } = chat;
       if (!(!titleManuallyUpdated && titleNeedsUpdate && messages.length > 1)) return;
-      const { url, init } = await getUpdateCopilotTitleFetchParams({ xTraceId });
+      const lastQuestion = messages.findLast((message) => message.role === "human");
+      if (!lastQuestion) return;
       try {
-        const response = await fetchAgent(url, init);
+        const { url, init } = await getUpdateCopilotTitleFetchParams({
+          xTraceId,
+          messages,
+        });
+        const response = await fetchAgent(url, { ...init, signal });
         if (!response.ok) throw new Error(response.statusText);
         const data = await response.json();
-        copilot.updateCopilotLabelAndSetTitleNeedsUpdate(data, false);
+        const latestQuestion = copilot
+          .getChat(uuid)
+          ?.messages?.findLast((message) => message.role === "human");
+        if (
+          !signal.aborted &&
+          (latestQuestion === lastQuestion ||
+            (lastQuestion.uuid && latestQuestion?.uuid === lastQuestion.uuid))
+        )
+          copilot.updateCopilotLabelAndSetTitleNeedsUpdate(data, false, uuid);
       } catch (e) {
-        console.error(e);
-        return;
+        if (!signal.aborted) console.error(e);
       }
     },
-    [copilot.getCurrentChat, copilot.updateCopilotLabelAndSetTitleNeedsUpdate],
+    [
+      copilot.getChat,
+      copilot.updateCopilotLabelAndSetTitleNeedsUpdate,
+      getUpdateCopilotTitleFetchParams,
+    ],
   );
 
   const processStream = useCallback(
     async (
-      xHeaders: XHeadersT,
+      xHeaders: StreamTurn,
       reader: ReadableStreamDefaultReader,
       abortSignal: AbortSignal,
       question: string,
-      keepAlive = false,
       targetAgent?: Copilot,
     ) => {
       const decoder = new TextDecoder("utf-8");
@@ -242,18 +272,17 @@ function useStreamResponse(stopSubmit: () => void) {
 
       while (true) {
         const { done, value } = await reader.read();
+        checkTurn(xHeaders, abortSignal);
         if (done) {
-          if (handleEventRef.current)
-            handleEventRef.current({
-              event: "done",
-              question,
-              accumulatedMessageData,
-              accumulatedCitations,
-              abortSignal,
-              xHeaders,
-              keepAlive,
-              targetAgent,
-            });
+          await xHeaders.runtime.handleEvent({
+            event: "done",
+            question,
+            accumulatedMessageData,
+            accumulatedCitations,
+            abortSignal,
+            xHeaders,
+            targetAgent,
+          });
           break;
         }
         const chunk = decoder.decode(value, { stream: true });
@@ -296,23 +325,21 @@ function useStreamResponse(stopSubmit: () => void) {
 
           const parsedData: unknown = JSON.parse(data);
 
-          if (handleEventRef.current)
-            ({ accumulatedMessageData, accumulatedCitations } =
-              await handleEventRef.current({
-                event,
-                data: parsedData,
-                question,
-                accumulatedMessageData,
-                accumulatedCitations,
-                abortSignal,
-                xHeaders,
-                keepAlive,
-                targetAgent,
-              }));
+          ({ accumulatedMessageData, accumulatedCitations } =
+            await xHeaders.runtime.handleEvent({
+              event,
+              data: parsedData,
+              question,
+              accumulatedMessageData,
+              accumulatedCitations,
+              abortSignal,
+              xHeaders,
+              targetAgent,
+            }));
         }
       }
     },
-    [handleEventRef],
+    [],
   );
 
   const submitFunctionCallResponse = useCallback(
@@ -324,22 +351,29 @@ function useStreamResponse(stopSubmit: () => void) {
     ) => {
       const { incomingMessage, abortSignal, xHeaders, functionCallSpec, targetAgent } =
         props;
+      checkTurn(xHeaders, abortSignal);
       const copilotId = targetAgent?.id || copilot.selectedCopilot?.id;
 
       const updateChatMessages = (aiMessage: AIMessage, toolMessage: ToolMessage) => {
         if (!copilot.selectedCopilot || !copilotId) return;
-        copilot.addMessage({
-          ...aiMessage,
-          copilotId,
-          timestamp: Date.now(),
-          isHidden: true,
-        });
-        copilot.addMessage({
-          ...toolMessage,
-          copilotId,
-          timestamp: Date.now() + 1,
-          isHidden: true,
-        });
+        copilot.addMessage(
+          {
+            ...aiMessage,
+            copilotId,
+            timestamp: Date.now(),
+            isHidden: true,
+          },
+          xHeaders.chatUuid,
+        );
+        copilot.addMessage(
+          {
+            ...toolMessage,
+            copilotId,
+            timestamp: Date.now() + 1,
+            isHidden: true,
+          },
+          xHeaders.chatUuid,
+        );
       };
 
       const { aiMessage, toolMessage } = createFunctionCallMessages(
@@ -356,9 +390,9 @@ function useStreamResponse(stopSubmit: () => void) {
           return Array.isArray(extra) ? extra : [];
         });
         if (citations.length > 0) {
-          pendingMcpCitationsRef.current.push(
+          xHeaders.runtime.citations.push(
             ...withoutCitedWidgets(
-              pendingMcpCitationsRef.current,
+              xHeaders.runtime.citations,
               normalizeCitations(citations),
             ),
           );
@@ -369,20 +403,22 @@ function useStreamResponse(stopSubmit: () => void) {
 
       const { queryUrl, init } = await getFunctionCallFetchParams({
         xHeaders,
+        selectedSkills: xHeaders.selectedSkills,
+        chatUuid: xHeaders.chatUuid,
         abortSignal,
         targetAgent,
       });
+      checkTurn(xHeaders, abortSignal);
       const response = await fetchAgent(queryUrl, init);
       if (!response.ok) throw new Error(response.statusText);
       const reader = response.body?.getReader();
       if (!isReadableStream(reader))
         throw new Error("Invalid response from getWidgetDataFunction");
       return await processStream(
-        xHeaders,
+        { ...xHeaders, usedPersonalOpenAiKey: responseBilling(response) },
         reader,
         abortSignal,
         incomingMessage,
-        false,
         targetAgent,
       );
     },
@@ -391,7 +427,6 @@ function useStreamResponse(stopSubmit: () => void) {
       processStream,
       copilot.selectedCopilot?.id,
       copilot.addMessage,
-      pendingMcpCitationsRef,
     ],
   );
 
@@ -399,22 +434,27 @@ function useStreamResponse(stopSubmit: () => void) {
     async (props: HandleFunctionCallProps) => {
       if (!copilot.selectedCopilot) return;
       const { functionCallSpec, xHeaders, abortSignal, incomingMessage } = props;
-      copilot.makeLastMessageFC();
+      copilot.makeLastMessageFC(xHeaders.chatUuid);
 
       const forwardMessageToAi = async (
         message: string,
         fromAgentId: string,
         targetAgent?: Copilot,
       ) => {
-        copilot.addMessage({
-          role: "ai",
-          content: message,
-          copilotId: fromAgentId,
-          timestamp: Date.now(),
-        });
+        checkTurn(xHeaders, abortSignal);
+        copilot.addMessage(
+          {
+            role: "ai",
+            content: message,
+            copilotId: fromAgentId,
+            timestamp: Date.now(),
+          },
+          xHeaders.chatUuid,
+        );
 
-        const { queryUrl, init } = await getQueryFetchParams({
+        const { queryUrl, init, selectedSkills } = await getQueryFetchParams({
           incomingMessage: message,
+          chatUuid: xHeaders.chatUuid,
           abortSignal,
           targetAgent,
         });
@@ -428,13 +468,17 @@ function useStreamResponse(stopSubmit: () => void) {
         if (targetAgent && !contentType?.includes("text/event-stream")) {
           try {
             const jsonResponse = await response.json();
+            checkTurn(xHeaders, abortSignal);
 
-            copilot.addMessage({
-              role: "ai",
-              content: JSON.stringify(jsonResponse),
-              copilotId: targetAgent.id,
-              timestamp: Date.now() + 1,
-            });
+            copilot.addMessage(
+              {
+                role: "ai",
+                content: JSON.stringify(jsonResponse),
+                copilotId: targetAgent.id,
+                timestamp: Date.now() + 1,
+              },
+              xHeaders.chatUuid,
+            );
             return;
           } catch (e) {
             throw new Error(
@@ -447,11 +491,14 @@ function useStreamResponse(stopSubmit: () => void) {
         if (!isReadableStream(reader))
           throw new Error("Invalid response from getWidgetDataFunction");
         return await processStream(
-          xHeaders,
+          {
+            ...xHeaders,
+            selectedSkills,
+            usedPersonalOpenAiKey: responseBilling(response),
+          },
           reader,
           abortSignal,
           incomingMessage,
-          true,
           targetAgent,
         );
       };
@@ -461,6 +508,7 @@ function useStreamResponse(stopSubmit: () => void) {
         case "get_extra_widget_data": {
           const data = await getWidgetData(
             functionCallSpec.input_arguments.data_sources || [],
+            xHeaders.chatUuid,
           );
           return await submitFunctionCallResponse(props, data);
         }
@@ -502,8 +550,13 @@ function useStreamResponse(stopSubmit: () => void) {
             throw new Error("execute_agent_tool requires server_id and tool_name");
           const data =
             server_id === WORKSPACE_SERVER_ID
-              ? await executeWorkspaceTool(tool_name, parameters)
-              : await executeAgentTool(server_id, tool_name, parameters);
+              ? await executeWorkspaceTool(
+                  tool_name,
+                  parameters,
+                  abortSignal,
+                  xHeaders.chatUuid,
+                )
+              : await executeAgentTool(server_id, tool_name, parameters, abortSignal);
           return await submitFunctionCallResponse(props, data);
         }
         case "manage_navigation_bar": {
@@ -524,7 +577,10 @@ function useStreamResponse(stopSubmit: () => void) {
         case "add_generative_widget": {
           const args =
             functionCallSpec.input_arguments as AddGenerativeWidgetInputArgumentsT;
-          const results = await addGenerativeWidget(args);
+          const results = await addGenerativeWidget(args, {
+            chatUuid: xHeaders.chatUuid,
+            signal: abortSignal,
+          });
           return await submitFunctionCallResponse(props, results);
         }
         case "get_skill_content": {
@@ -559,7 +615,11 @@ function useStreamResponse(stopSubmit: () => void) {
         }
         case "save_skill": {
           const { name, instructions } = functionCallSpec.input_arguments ?? {};
-          const results = await createSkillFromConversation({ name, instructions });
+          const results = await createSkillFromConversation(
+            { name, instructions },
+            xHeaders.chatUuid,
+            abortSignal,
+          );
           return await submitFunctionCallResponse(props, results);
         }
         default:
@@ -587,8 +647,8 @@ function useStreamResponse(stopSubmit: () => void) {
 
   const handleEvent = useCallback(
     async (props: HandleEventProps) => {
-      const { event, data, question, abortSignal, xHeaders, keepAlive, targetAgent } =
-        props;
+      const { event, data, question, abortSignal, xHeaders, targetAgent } = props;
+      checkTurn(xHeaders, abortSignal);
       let aiMessageBuffer: string = props.accumulatedMessageData;
       let citationBuffer: CitationT[] = props.accumulatedCitations;
 
@@ -601,52 +661,51 @@ function useStreamResponse(stopSubmit: () => void) {
       const copilotId = targetAgent?.id || copilot.selectedCopilot.id;
 
       const commitAnswer = (extra: Partial<AIMessage> = {}) => {
-        if (!aiMessageBuffer) return false;
-        const suggestions = pendingSuggestionsRef.current;
-        pendingSuggestionsRef.current = null;
-        copilot.addMessage({
-          role: "ai",
-          content: aiMessageBuffer,
-          ...(citationBuffer.length > 0 ? { citations: citationBuffer } : {}),
-          ...(suggestions ? { suggestions } : {}),
-          ...extra,
-          copilotId,
-          timestamp: Date.now() + 1,
-        });
+        if (!aiMessageBuffer) return;
+        const suggestions = xHeaders.runtime.suggestions;
+        xHeaders.runtime.suggestions = null;
+        copilot.addMessage(
+          {
+            role: "ai",
+            content: aiMessageBuffer,
+            ...(citationBuffer.length > 0 ? { citations: citationBuffer } : {}),
+            ...(suggestions ? { suggestions } : {}),
+            ...(xHeaders.usedPersonalOpenAiKey !== undefined && {
+              usedPersonalOpenAiKey: xHeaders.usedPersonalOpenAiKey,
+            }),
+            ...extra,
+            copilotId,
+            timestamp: Date.now() + 1,
+          },
+          xHeaders.chatUuid,
+        );
         aiMessageBuffer = "";
         citationBuffer = [];
-        return true;
-      };
-
-      const flushBuffers = () => {
-        if (!commitAnswer()) return;
-        dispatch(
-          { ...ResetState, ...StreamingStatus.READY, loading: true },
-          setStreamedData,
-          setStreamedCitations,
-        );
+        xHeaders.runtime.partial = null;
       };
 
       switch (event.trim()) {
         case "copilotStatusUpdate": {
-          flushBuffers();
+          commitAnswer();
           const content = data as SystemSSEContent;
           if (content.hidden) break;
           if (content.eventType === "WARNING") {
           }
           if (content.eventType === "ERROR") {
-            const { messages } = copilot.getCurrentChat();
+            const messages = copilot.getChat(xHeaders.chatUuid)?.messages ?? [];
             const timestamps = getLatestAiToolPairTimestamps(messages);
-            if (timestamps) copilot.removeMessages(timestamps);
+            if (timestamps) copilot.removeMessages(timestamps, xHeaders.chatUuid);
           }
-          copilot.addMessage({
-            role: "system",
-            content: content,
-            copilotId,
-            orchestrationModeEnabled:
-              useCopilotStore.getState().orchestrationModeEnabled,
-            timestamp: Date.now() + 1,
-          });
+          copilot.addMessage(
+            {
+              role: "system",
+              content: content,
+              copilotId,
+              orchestrationModeEnabled: copilot.orchestrationModeEnabled,
+              timestamp: Date.now() + 1,
+            },
+            xHeaders.chatUuid,
+          );
           break;
         }
         case "copilotMessageArtifact": {
@@ -654,9 +713,12 @@ function useStreamResponse(stopSubmit: () => void) {
           const suffix = aiMessageBuffer.endsWith("| ") ? "\n" : "";
           const artifactMarker = `${suffix}<artifact className="${artifact.name}"/>`;
           aiMessageBuffer += artifactMarker;
-          copilot.addArtifactToCurrentChat(artifact);
-          setStreamedData((prevData) => prevData + artifactMarker);
-          if (artifact.type === "app") void autoOpenAppArtifact(artifact);
+          copilot.addArtifactToCurrentChat(artifact, xHeaders.chatUuid);
+          if (copilot.getCurrentChat().uuid === xHeaders.chatUuid) {
+            if (artifact.type === "app") void autoOpenAppArtifact(artifact);
+            if (artifact.type === "plugin" && artifact.add_to_dashboard)
+              autoAddPluginArtifact(artifact, xHeaders.chatUuid);
+          }
 
           break;
         }
@@ -664,7 +726,6 @@ function useStreamResponse(stopSubmit: () => void) {
           const delta = (data as { delta?: string }).delta;
           if (!delta) break;
           aiMessageBuffer += delta;
-          setStreamedData((prevData) => prevData + delta);
           break;
         }
         case "copilotCitationCollection": {
@@ -677,17 +738,12 @@ function useStreamResponse(stopSubmit: () => void) {
             citationMarkers = `\n${citationMarkers}`;
 
           aiMessageBuffer += citationMarkers;
-          setStreamedData((prevData) => prevData + citationMarkers);
-
-          setStreamedCitations((prevData) => {
-            return [...prevData, ...citations];
-          });
 
           citationBuffer.push(...citations);
           break;
         }
         case "copilotFunctionCall": {
-          flushBuffers();
+          commitAnswer();
           const functionCallSpec = functionCallSchema.parse(data) as FunctionCallT;
           await handleFunctionCall({
             functionCallSpec,
@@ -702,23 +758,17 @@ function useStreamResponse(stopSubmit: () => void) {
           const suggestions = (data as { suggestions?: unknown } | undefined)
             ?.suggestions;
           if (Array.isArray(suggestions) && suggestions.length > 0) {
-            if (aiMessageBuffer) pendingSuggestionsRef.current = suggestions;
-            else copilot.updateLastMessage({ suggestions });
+            if (aiMessageBuffer) xHeaders.runtime.suggestions = suggestions;
+            else copilot.updateLastMessage({ suggestions }, xHeaders.chatUuid);
           }
           break;
         }
         case "done": {
-          if (!keepAlive)
-            dispatch(
-              { ...ResetState, ...StreamingStatus.READY },
-              setStreamedData,
-              setStreamedCitations,
-            );
           const updateMessage = {} as Partial<AIMessage>;
 
           const pending = withoutCitedWidgets(
             citationBuffer,
-            pendingMcpCitationsRef.current,
+            xHeaders.runtime.citations,
           );
           if (pending.length) {
             const idsInContent = new Set(
@@ -737,7 +787,7 @@ function useStreamResponse(stopSubmit: () => void) {
             }
             citationBuffer.push(...pending);
           }
-          pendingMcpCitationsRef.current = [];
+          xHeaders.runtime.citations = [];
 
           if (copilot.selectedCopilot.id === "default-copilot") {
             for (const key of ["traceId", "completionId"] as const) {
@@ -749,54 +799,62 @@ function useStreamResponse(stopSubmit: () => void) {
           if (aiMessageBuffer) {
             commitAnswer(updateMessage);
             if (aiEnhancements && aiCopilotAiEnhancementsFF) {
-              updateCopilotTitle(xHeaders?.traceId || "");
+              void updateCopilotTitle(
+                xHeaders.traceId || xHeaders.chatUuid,
+                xHeaders.chatUuid,
+                abortSignal,
+              );
             }
           } else if (Object.keys(updateMessage).length > 0) {
-            copilot.updateLastMessage(updateMessage);
+            copilot.updateLastMessage(updateMessage, xHeaders.chatUuid);
           }
 
-          clearTimeout(focusInputRef.current);
-          focusInputRef.current = setTimeout(() => {
-            document.getElementById("copilot-input")?.focus();
-          }, 100);
+          if (copilot.getCurrentChat().uuid === xHeaders.chatUuid) {
+            clearTimeout(focusInputRef.current);
+            focusInputRef.current = setTimeout(() => {
+              if (
+                copilot.getCurrentChat().uuid === xHeaders.chatUuid &&
+                document.activeElement === document.body &&
+                !document.querySelector('[data-slot="popover"][data-state="open"]')
+              )
+                document.getElementById("copilot-input")?.focus();
+            }, 100);
+          }
           break;
         }
         default:
           console.warn("Unknown event type:", event);
       }
-      return {
+      const buffered = {
         accumulatedMessageData: aiMessageBuffer,
         accumulatedCitations: citationBuffer,
       };
+      xHeaders.runtime.partial = { ...buffered, copilotId };
+      return buffered;
     },
     [
       copilot,
       handleFunctionCall,
       updateCopilotTitle,
       aiEnhancements,
-      commandRef,
       autoOpenAppArtifact,
-      pendingMcpCitationsRef,
-      pendingSuggestionsRef,
     ],
   );
 
-  useEffect(() => {
-    handleEventRef.current = handleEvent;
-  }, [handleEvent]);
-
   useEffect(() => () => clearTimeout(focusInputRef.current), []);
 
-  const startStreamCb = useCallback(
-    async (params: CopilotSubmitParams): Promise<void> => {
+  const handleSubmit = useCallback(
+    async (params: CopilotSubmitParams = {}): Promise<void> => {
       const { question, addHumanMessage = true, mockResponse } = params;
       const selectedCopilot = copilot.selectedCopilot;
       if (!selectedCopilot) return;
+      const chatUuid = copilot.getCurrentChat().uuid;
+      const session = getChatStreamingState(chatUuid);
+      const { dispatch } = session;
+      if (session.loading) return;
       copilot.setIsTyping(false);
 
-      const { sent, hasPending } = partitionFilesOnSend(
-        useStreamingStore.getState().files,
-      );
+      const { sent, hasPending } = partitionFilesOnSend(session.files);
       if (hasPending) {
         toast.info("Wait for the file upload to finish");
         return;
@@ -812,45 +870,41 @@ function useStreamResponse(stopSubmit: () => void) {
 
       if (mockResponse) {
         if (addHumanMessage) {
-          copilot.addMessage({
-            role: "human",
-            content: question || commandRef.current,
-            copilotId: selectedCopilot.id,
-            timestamp: Date.now(),
-            ...(sentFiles.length ? { files: sentFiles } : {}),
-          });
+          copilot.addMessage(
+            {
+              role: "human",
+              content: question || session.command,
+              copilotId: selectedCopilot.id,
+              timestamp: Date.now(),
+              ...(sentFiles.length ? { files: sentFiles } : {}),
+            },
+            chatUuid,
+          );
         }
 
         let content =
           typeof mockResponse === "string" ? mockResponse : mockResponse.messageContent;
 
         if (typeof mockResponse === "object" && mockResponse.artifact) {
-          copilot.addArtifactToCurrentChat(mockResponse.artifact);
+          copilot.addArtifactToCurrentChat(mockResponse.artifact, chatUuid);
           const artifactName = mockResponse.artifact.name || mockResponse.artifact.uuid;
           const artifactMarker = `<artifact className="${artifactName}"/>`;
           content = `${content}\n${artifactMarker}`;
         }
 
-        copilot.addMessage({
-          role: "ai",
-          content: content,
-          copilotId: selectedCopilot.id,
-          timestamp: Date.now() + 1,
-          citations:
-            typeof mockResponse === "object" ? mockResponse.citations : undefined,
-        });
-
-        dispatch(
-          { ...ResetState, ...StreamingStatus.NOT_STARTED, ...clearSentFiles },
-          setStreamedData,
-          setStreamedCitations,
+        copilot.addMessage(
+          {
+            role: "ai",
+            content: content,
+            copilotId: selectedCopilot.id,
+            timestamp: Date.now() + 1,
+            citations:
+              typeof mockResponse === "object" ? mockResponse.citations : undefined,
+          },
+          chatUuid,
         );
-        dispatchCopilotCommand("");
 
-        if (resolveStreamRef.current) {
-          resolveStreamRef.current();
-          resolveStreamRef.current = null;
-        }
+        dispatch({ ...ResetState, ...clearSentFiles, command: "" });
 
         return;
       }
@@ -860,129 +914,86 @@ function useStreamResponse(stopSubmit: () => void) {
         return;
       }
 
-      if (streamingStatus === "streaming-ready") {
-        const newState = { ...ResetState } as Partial<StreamingState>;
-        if (abortController) {
-          abortController.abort();
-          newState.abortController = null;
-        }
-        dispatch(newState, setStreamedData, setStreamedCitations);
-      }
-      if (streamingStatus === "streaming-stopped") return stopSubmit();
-
-      const incomingMessage = question || commandRef.current;
+      const incomingMessage = question || session.command;
 
       if (addHumanMessage)
-        copilot.addMessage({
-          role: "human" as const,
-          content: incomingMessage,
-          copilotId: selectedCopilot.id,
-          timestamp: Date.now(),
-          ...(sentFiles.length ? { files: sentFiles } : {}),
-        });
+        copilot.addMessage(
+          {
+            role: "human" as const,
+            content: incomingMessage,
+            copilotId: selectedCopilot.id,
+            timestamp: Date.now(),
+            ...(sentFiles.length ? { files: sentFiles } : {}),
+          },
+          chatUuid,
+        );
 
       const newAbortController = new AbortController();
 
-      pendingSuggestionsRef.current = null;
-
-      dispatch(
-        {
-          ...ResetState,
-          loading: true,
-          abortController: newAbortController,
-          ...clearSentFiles,
+      const turn: StreamTurn = {
+        chatUuid,
+        runtime: {
+          copilotId: selectedCopilot.id,
+          partial: null,
+          suggestions: null,
+          citations: [],
+          handleEvent,
         },
-        setStreamedData,
-        setStreamedCitations,
-      );
-      dispatchCopilotCommand("");
-
-      const { queryUrl, init } = await getQueryFetchParams({
-        incomingMessage: incomingMessage
-          .replace(/\u00A0/g, " ")
-          .replace(/\u2011/g, "-"),
-        abortSignal: newAbortController.signal,
+      };
+      runtimes.set(newAbortController, turn.runtime);
+      dispatch({
+        ...ResetState,
+        loading: true,
+        abortController: newAbortController,
+        command: "",
+        ...clearSentFiles,
       });
-      const response = await fetchAgent(queryUrl, init);
-      if (!response.ok) {
-        const errBody = await response.text().catch(() => "");
-        console.error(`[copilot] ${response.status} ${queryUrl}:`, errBody);
-        throw new Error(response.statusText);
-      }
-
-      const traceId = response.headers.get("X-Trace-Id") || "";
-      const completionId = response.headers.get("X-Completion-ID") || "";
-      const xHeaders = { traceId, completionId };
-      const reader = response.body?.getReader();
-      if (!isReadableStream(reader)) throw new Error("Response body is not readable");
-      return await processStream(
-        xHeaders,
-        reader,
-        newAbortController.signal,
-        incomingMessage,
-      );
-    },
-    [
-      commandRef,
-      resolveStreamRef,
-      processStream,
-      copilot,
-      limitReached,
-      streamingStatus,
-      abortController,
-      getQueryFetchParams,
-      dispatch,
-      queriesLeft,
-      stopSubmit,
-      setStreamedData,
-      setStreamedCitations,
-    ],
-  );
-
-  const { mutateAsync } = useMutation<void, Error, CopilotSubmitParams>({
-    mutationFn: startStreamCb,
-    onSuccess: (_data, _question) => {},
-    onError: (error) => throwError(error),
-  });
-
-  const throwError = useCallback(
-    (error: unknown) => {
-      const err = typeof error === "string" ? new Error(error) : error;
-      if (err instanceof Error && err.name === "AbortError") {
-        return;
-      }
-      console.error("Error:", err);
-      copilot.updateLastMessageError(true);
-      dispatch(
-        { loading: false, ...StreamingStatus.READY },
-        setStreamedData,
-        setStreamedCitations,
-      );
-      dispatchCopilotCommand("");
-    },
-    [copilot.updateLastMessageError, dispatch, setStreamedData, setStreamedCitations],
-  );
-
-  const startStreamRef = useRef(mutateAsync);
-
-  useEffect(() => {
-    startStreamRef.current = mutateAsync;
-  }, [mutateAsync]);
-
-  const handleSubmit = useCallback(
-    async ({ question, addHumanMessage, mockResponse }: CopilotSubmitParams = {}) => {
       useThemeStore.getState().setPendingExport(true);
+      try {
+        const { queryUrl, init, selectedSkills } = await getQueryFetchParams({
+          incomingMessage: incomingMessage
+            .replace(/\u00A0/g, " ")
+            .replace(/\u2011/g, "-"),
+          abortSignal: newAbortController.signal,
+          chatUuid,
+        });
+        checkTurn(turn, newAbortController.signal);
+        const response = await fetchAgent(queryUrl, init);
+        if (!response.ok) {
+          const errBody = await response.text().catch(() => "");
+          console.error(`[copilot] ${response.status} ${queryUrl}:`, errBody);
+          throw new Error(response.statusText);
+        }
 
-      const streamComplete = new Promise<void>((resolve) => {
-        resolveStreamRef.current = resolve;
-      });
-
-      await startStreamRef.current({ question, addHumanMessage, mockResponse });
-      useThemeStore.getState().setPendingExport(false);
-
-      return streamComplete;
+        const traceId = response.headers.get("X-Trace-Id") || "";
+        const completionId = response.headers.get("X-Completion-ID") || "";
+        const xHeaders = {
+          ...turn,
+          traceId,
+          completionId,
+          selectedSkills,
+          usedPersonalOpenAiKey: responseBilling(response),
+        };
+        const reader = response.body?.getReader();
+        if (!isReadableStream(reader)) throw new Error("Response body is not readable");
+        return await processStream(
+          xHeaders,
+          reader,
+          newAbortController.signal,
+          incomingMessage,
+        );
+      } catch (error) {
+        if (newAbortController.signal.aborted) return;
+        console.error("Error:", error);
+        copilot.updateLastMessageError(true, chatUuid);
+      } finally {
+        runtimes.delete(newAbortController);
+        if (getChatStreamingState(chatUuid).abortController === newAbortController)
+          dispatch({ ...ResetState, abortController: null });
+        if (!isAnyChatLoading()) useThemeStore.getState().setPendingExport(false);
+      }
     },
-    [startStreamRef, resolveStreamRef],
+    [processStream, handleEvent, copilot, getQueryFetchParams, queriesLeft],
   );
 
   return handleSubmit;
@@ -992,71 +1003,42 @@ export function useHandleStreaming() {
   useStreamingHooks();
   const { handleSubmitRef, stopSubmitRef } = useCopilotContext();
 
-  const { abortController, dispatch } = useShallowStreamingStore((s) => ({
-    abortController: s.abortController,
-    dispatch: s.dispatch,
-  }));
-
-  const [streamedData, setStreamedData] = useLocalStorage("streamedData", "");
-  const [streamedCitations, setStreamedCitations] = useLocalStorage<CitationT[]>(
-    "streamedCitations",
-    [],
-  );
-
-  const { updateLastMessage } = useShallowCopilotStore((s) => ({
-    updateLastMessage: s.updateLastMessage,
-  }));
-
-  const stopSubmit = useCallbackRef(() => {
-    const newState: Partial<StreamingData> = { ...ResetState };
-    if (abortController) {
-      abortController.abort();
-      newState.abortController = null;
-    }
-
-    const { selectedCopilot, addMessage, getCurrentChat } = useCopilotStore.getState();
-
-    const { messages } = getCurrentChat();
+  const stopSubmit = useCallback(() => {
+    const { addMessage, updateLastMessage, getCurrentChat } =
+      useCopilotStore.getState();
+    const { uuid: chatUuid, messages } = getCurrentChat();
+    const { abortController, dispatch } = getChatStreamingState(chatUuid);
+    if (!abortController) return;
+    const runtime = runtimes.get(abortController);
+    if (!runtime) return;
+    abortController.abort();
+    const streamedData = runtime.partial?.accumulatedMessageData;
+    const streamedCitations = runtime.partial?.accumulatedCitations;
     const lastMessage = messages[messages.length - 1];
 
-    if (streamedData && selectedCopilot) {
-      const newMessage: AIMessage = {
-        role: "ai",
-        content: streamedData,
-        isCancelled: true,
-        copilotId: selectedCopilot.id,
-        timestamp: Date.now() + 1,
-      };
-      if (streamedCitations && streamedCitations.length > 0) {
-        newMessage.citations = streamedCitations;
-      }
-      addMessage(newMessage);
-    } else if (lastMessage && lastMessage.role === "ai") {
-      const updateData: Partial<AIMessage> = { isCancelled: true };
-      if (streamedCitations && streamedCitations.length > 0) {
-        updateData.citations = streamedCitations;
-      }
-      updateLastMessage(updateData);
-    } else if (selectedCopilot) {
-      const newMessage: AIMessage = {
-        role: "ai",
-        content: "",
-        isCancelled: true,
-        copilotId: selectedCopilot.id,
-        timestamp: Date.now() + 1,
-      };
-      if (streamedCitations && streamedCitations.length > 0) {
-        newMessage.citations = streamedCitations;
-      }
-      addMessage(newMessage);
+    const cancelled = {
+      isCancelled: true,
+      ...(streamedCitations?.length ? { citations: streamedCitations } : {}),
+    };
+    if (!streamedData && lastMessage?.role === "ai") {
+      updateLastMessage(cancelled, chatUuid);
+    } else {
+      addMessage(
+        {
+          role: "ai",
+          content: streamedData ?? "",
+          copilotId: runtime.partial?.copilotId ?? runtime.copilotId,
+          timestamp: Date.now() + 1,
+          ...cancelled,
+        },
+        chatUuid,
+      );
     }
 
-    dispatch(newState, setStreamedData, setStreamedCitations);
+    dispatch({ ...ResetState, abortController: null });
+  }, []);
 
-    dispatchCopilotCommand("");
-  });
-
-  const handleSubmit = useStreamResponse(stopSubmit);
+  const handleSubmit = useStreamResponse();
 
   useEffect(() => {
     handleSubmitRef.current = handleSubmit;
@@ -1079,8 +1061,7 @@ type HandleEventProps = {
   accumulatedMessageData: string;
   accumulatedCitations: CitationT[];
   abortSignal: AbortSignal;
-  xHeaders: XHeadersT;
-  keepAlive?: boolean;
+  xHeaders: StreamTurn;
   targetAgent?: Copilot;
 };
 
@@ -1088,7 +1069,7 @@ type HandleFunctionCallProps = {
   functionCallSpec: FunctionCallT;
   incomingMessage: string;
   abortSignal: AbortSignal;
-  xHeaders: XHeadersT;
+  xHeaders: StreamTurn;
   targetAgent?: Copilot;
 };
 

@@ -1,9 +1,11 @@
 import { describe, it } from "node:test";
 import { expect } from "expect";
+import { asSchema } from "ai";
 import { z } from "zod";
 import {
   sanitizeMcpToolName,
   buildToolInputSchema,
+  mcpTool,
 } from "../../../../src/mcp/schema.ts";
 
 describe("sanitizeMcpToolName", () => {
@@ -119,13 +121,13 @@ describe("buildToolInputSchema — primitive types", () => {
     expect(() => s.parse({ b: "true" })).toThrow();
   });
 
-  it("null type currently behaves as z.unknown().nullable() — known quirk", () => {
+  it("null type accepts only null", () => {
     const s = buildToolInputSchema({
       properties: { n: { type: "null" } },
       required: ["n"],
     });
     expect(s.parse({ n: null })).toEqual({ n: null });
-    expect(s.parse({ n: 0 })).toEqual({ n: 0 });
+    expect(() => s.parse({ n: 0 })).toThrow();
   });
 });
 
@@ -244,6 +246,22 @@ describe("buildToolInputSchema — anyOf / oneOf", () => {
     });
     expect(s.parse({ v: "x" })).toEqual({ v: "x" });
     expect(s.parse({ v: false })).toEqual({ v: false });
+  });
+
+  it("an optional object (anyOf object or null) refuses a JSON string and tells the model object or null", () => {
+    const inputSchema = {
+      properties: {
+        ui_args: { anyOf: [{ type: "object", additionalProperties: true }, { type: "null" }] },
+      },
+    };
+    const s = buildToolInputSchema(inputSchema);
+    expect(s.parse({ ui_args: { config: { view: "{}" } } })).toEqual({ ui_args: { config: { view: "{}" } } });
+    expect(s.parse({ ui_args: null })).toEqual({ ui_args: null });
+    expect(() => s.parse({ ui_args: '{"config": {}}' })).toThrow();
+    const shown = asSchema(mcpTool("Update a widget", inputSchema).inputSchema).jsonSchema as {
+      properties: Record<string, { anyOf: { type?: unknown }[] }>;
+    };
+    expect(shown.properties.ui_args.anyOf.map((branch) => branch.type)).toEqual(["object", "null"]);
   });
 
   it("single-element anyOf collapses to that schema", () => {

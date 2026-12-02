@@ -1824,12 +1824,17 @@ export function useWorkspaceBridgeCommandHandler() {
   );
 
   const forwardMessageToAgent = useCallback(
-    async (message: string, _fromAgentId: string, targetAgent: Copilot) => {
-      const abortController = new AbortController();
+    async (
+      message: string,
+      targetAgent: Copilot,
+      chatUuid?: string,
+      signal?: AbortSignal,
+    ) => {
       const { queryUrl, init } = await getQueryFetchParams({
         incomingMessage: message,
-        abortSignal: abortController.signal,
+        abortSignal: signal ?? new AbortController().signal,
         targetAgent,
+        chatUuid,
       });
       if (!queryUrl) {
         throw new Error(`Agent '${targetAgent.name}' is missing a query endpoint.`);
@@ -1846,7 +1851,11 @@ export function useWorkspaceBridgeCommandHandler() {
   );
 
   return useCallback(
-    async (command: WorkspaceBridgeCommand): Promise<WorkspaceBridgeCommandResult> => {
+    async (
+      command: WorkspaceBridgeCommand,
+      chatUuid?: string,
+      signal?: AbortSignal,
+    ): Promise<WorkspaceBridgeCommandResult> => {
       try {
         switch (command.command) {
           case "get_workspace_snapshot":
@@ -1857,7 +1866,7 @@ export function useWorkspaceBridgeCommandHandler() {
           case "get_params_options":
             return await handleDataCommand(command, {
               getSnapshot,
-              getWidgetData,
+              getWidgetData: (sources) => getWidgetData(sources, chatUuid),
               getParamOptions,
             });
           case "manage_dashboard":
@@ -1878,15 +1887,18 @@ export function useWorkspaceBridgeCommandHandler() {
             return await handleWorkspaceMutationCommand(command, {
               currentDashboardId,
               manageNavigationBar,
-              addGenerativeWidget,
+              addGenerativeWidget: (config, options) =>
+                addGenerativeWidget(config, { ...options, chatUuid, signal }),
             });
           case "assign_tasks_to_agents":
           case "execute_agent_tool":
           case "get_skill_content":
             return await handleAgentAndSkillCommand(command, {
               assignTasksToAgents,
-              forwardMessageToAgent,
-              executeAgentTool,
+              forwardMessageToAgent: (message, _fromAgentId, agent) =>
+                forwardMessageToAgent(message, agent, chatUuid, signal),
+              executeAgentTool: (server, tool, parameters) =>
+                executeAgentTool(server, tool, parameters, signal),
               getSkillBySlug,
             });
           case "manage_backends":

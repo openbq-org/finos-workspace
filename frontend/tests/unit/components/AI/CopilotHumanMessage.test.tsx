@@ -91,6 +91,7 @@ describe("CopilotHumanMessage", () => {
   const mockAddPrompt = vi.fn();
   const mockDispatch = vi.fn();
   const mockHandleSubmit = vi.fn();
+  const mockStopSubmit = vi.fn();
 
   const baseMessage: HumanMessage = {
     role: "human",
@@ -104,6 +105,7 @@ describe("CopilotHumanMessage", () => {
 
     (useCopilotContext as Mock).mockReturnValue({
       handleSubmitRef: { current: mockHandleSubmit },
+      stopSubmitRef: { current: mockStopSubmit },
     });
 
     (useShallowCopilotStore as Mock).mockImplementation((selector) => {
@@ -306,6 +308,16 @@ describe("CopilotHumanMessage", () => {
   });
 
   describe("resend functionality", () => {
+    it("stops an active response before replacing its question", () => {
+      (useShallowStreamingStore as Mock).mockImplementation((selector) =>
+        selector({ dispatch: mockDispatch, loading: true }),
+      );
+      const { container } = render(<CopilotHumanMessage message={baseMessage} />);
+      fireEvent.click(container.querySelectorAll("button")[2]);
+      expect(mockStopSubmit).toHaveBeenCalledBefore(mockClearMessagesAfter);
+      expect(mockClearMessagesAfter).toHaveBeenCalledBefore(mockHandleSubmit);
+    });
+
     it("triggers message resend when resend button is clicked", async () => {
       const { container } = render(<CopilotHumanMessage message={baseMessage} />);
 

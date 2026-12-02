@@ -96,7 +96,10 @@ interface CopilotDataState {
 }
 
 interface CopilotDataStore extends CopilotDataState {
-  getCopilotWidgets: (targetAgend?: Copilot) => CopilotWidgets;
+  getCopilotWidgets: (
+    targetAgent?: Copilot,
+    widgets?: CopilotWidgets,
+  ) => CopilotWidgets;
   setCopilotWidgets: (widgets: Partial<CopilotWidgets>) => void;
   updateSignaturesMap: () => Promise<void>;
   getWidgetFromSignature: (signature: WidgetSignature) => WidgetT | null | undefined;
@@ -184,11 +187,11 @@ export const useCopilotDataStore = createWithEqualityFn<CopilotDataStore>()(
         copilotWidgets: { ...state.copilotWidgets, ...widgets },
         copilotWidgetsLastUpdated: Date.now(),
       })),
-    getCopilotWidgets: (targetAgent) => {
-      if (!targetAgent) return get().copilotWidgets;
+    getCopilotWidgets: (targetAgent, widgets = get().copilotWidgets) => {
+      if (!targetAgent) return widgets;
       const features = targetAgent?.features || {};
 
-      const copilotWidgets = cloneDeep(get().copilotWidgets);
+      const copilotWidgets = cloneDeep(widgets);
       for (const key of Object.keys(
         CopilotFeatureMapping,
       ) as (keyof typeof CopilotFeatureMapping)[]) {

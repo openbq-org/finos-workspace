@@ -283,6 +283,7 @@ services:
       WORKSPACE_PUBLIC_URL: ${API_URL:?Set API_URL in .env}
       REDIS_URL: redis://valkey:6379
       AGENT_CORS_ORIGINS: ${WEB_URL:?Set WEB_URL in .env}
+      AGENT_MCP_URL: http://agent-mcp:8787/mcp
     ports:
       - "127.0.0.1:7777:7777"
     depends_on:
@@ -290,6 +291,8 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
+      agent-mcp:
+        condition: service_started
     networks:
       - workspace
 

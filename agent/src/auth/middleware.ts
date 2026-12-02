@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { AgentMcp } from "../mcp/agent-mcp.ts";
 import type { MiddlewareHandler } from "hono";
 import { getLogger, withContext } from "../lib/logger.ts";
 import { metrics } from "../lib/metrics.ts";
@@ -19,6 +20,7 @@ export interface Services {
   workspace: WorkspaceClient | null;
   limits: Limits;
   store: Store;
+  agentMcp?: AgentMcp | null;
 }
 
 export interface AppEnv {

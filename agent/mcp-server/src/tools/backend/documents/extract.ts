@@ -1,19 +1,21 @@
-import { extractText, getDocumentProxy } from "unpdf";
-import mammoth from "mammoth";
-import * as cheerio from "cheerio";
+import { getDocumentProxy } from "unpdf";
+import { readOfficeFigures } from "./office-visuals.ts";
+import { marked } from "marked";
+import { imageCandidates, imageType, readHtmlFigures, stageImage } from "./embedded-visuals.ts";
 import type { UploadedDocumentFormat } from "../../../../../src/protocol/types.ts";
-import { assertSafeZip } from "../../../../../src/lib/zip-guard.ts";
 import { getLogger } from "../../../lib/logger.ts";
-import { MAX_EXTRACTED_CHARS, MAX_PDF_PAGES } from "./limits.ts";
+import { MAX_EXTRACTED_CHARS } from "./limits.ts";
+import { inspectPdfVisuals, type PdfVisuals } from "./pdf-visuals.ts";
 
 const logger = getLogger(["mcp", "documents", "extract"]);
 
 export interface ExtractedPage {
   page?: number;
+  figure?: number;
   text: string;
 }
 
-interface ExtractResult {
+interface ExtractResult extends Partial<PdfVisuals> {
   pages: ExtractedPage[];
   totalChars: number;
 }
@@ -21,27 +23,55 @@ interface ExtractResult {
 export async function extractDocument(
   format: UploadedDocumentFormat,
   bytes: Uint8Array,
+  options: { skipVisualInspection?: boolean; assetDir?: string } = {},
 ): Promise<ExtractResult> {
-  const result = await extractByFormat(format, bytes);
-  if (result.totalChars > MAX_EXTRACTED_CHARS) {
-    throw new Error(`The document has ${result.totalChars} characters of text: the most that is read is ${MAX_EXTRACTED_CHARS}.`);
+  const result = await extractByFormat(format, bytes, options.assetDir);
+  checkTextLength(result.totalChars);
+  if (format === "pdf" && !options.skipVisualInspection) {
+    return { ...result, ...await inspectPdfVisuals(bytes, result.pages) };
   }
   return result;
+}
+
+function checkTextLength(chars: number): void {
+  if (chars > MAX_EXTRACTED_CHARS) {
+    throw new Error(`The document exceeds the limit of ${MAX_EXTRACTED_CHARS} characters of text.`);
+  }
 }
 
 async function extractByFormat(
   format: UploadedDocumentFormat,
   bytes: Uint8Array,
+  assetDir?: string,
 ): Promise<ExtractResult> {
   switch (format) {
     case "pdf":
-      return extractPdf(bytes);
+      return extractPdf(Uint8Array.from(bytes));
     case "docx":
-      return extractDocx(bytes);
+    case "xlsx":
+      return readOfficeFigures(format, bytes, assetDir);
+    case "svg": {
+      const source = await readHtmlFigures(Buffer.from(bytes).toString("utf8"), assetDir, true);
+      if (!source.visualCandidates.length) throw new Error("The SVG image could not be read.");
+      return source;
+    }
     case "html":
-      return extractHtml(bytes);
+      return readHtmlFigures(Buffer.from(bytes).toString("utf8"), assetDir);
+    case "png":
+    case "jpeg":
+    case "webp":
+    case "gif": {
+      const data = Buffer.from(bytes);
+      const declared = "image/" + format;
+      if (imageType(data, declared) !== declared) throw new Error("The image does not match its declared format.");
+      return { pages: [], totalChars: 0, visualCandidates: imageCandidates(await stageImage(data, declared, assetDir), 1, "") };
+    }
+    case "md": {
+      const text = Buffer.from(bytes).toString("utf8");
+      if (/data:image\/|<svg\b/i.test(text)) return readHtmlFigures(marked.parse(text, { async: false }), assetDir);
+      return { pages: [{ text }], totalChars: text.length };
+    }
     case "txt":
-    case "md":
       return extractText_(bytes);
     default: {
       const exhaustive: never = format;
@@ -52,37 +82,28 @@ async function extractByFormat(
 
 async function extractPdf(bytes: Uint8Array): Promise<ExtractResult> {
   const pdf = await getDocumentProxy(bytes);
-  if (pdf.numPages > MAX_PDF_PAGES) {
-    throw new Error(`The PDF has ${pdf.numPages} pages: the most that is read is ${MAX_PDF_PAGES}.`);
+  try {
+    const pages: ExtractedPage[] = [];
+    let totalChars = 0;
+    for (let number = 1; number <= pdf.numPages; number++) {
+      const page = await pdf.getPage(number);
+      const { items } = await page.getTextContent();
+      const parts: string[] = [];
+      for (const item of items) {
+        if (!("str" in item)) continue;
+        const part = item.hasEOL ? item.str + "\n" : item.str;
+        totalChars += part.length;
+        checkTextLength(totalChars);
+        parts.push(part);
+      }
+      pages.push({ page: number, text: parts.join("") });
+      page.cleanup();
+    }
+    logger.debug("PDF extracted", { pages: pages.length, totalChars });
+    return { pages, totalChars };
+  } finally {
+    await pdf.loadingTask.destroy();
   }
-  const result = await extractText(pdf, { mergePages: false });
-  const pageTexts = Array.isArray(result.text) ? result.text : [result.text];
-  const pages: ExtractedPage[] = pageTexts.map((text, idx) => ({
-    page: idx + 1,
-    text: text ?? "",
-  }));
-  const totalChars = pages.reduce((acc, p) => acc + p.text.length, 0);
-  logger.debug("PDF extracted", { pages: pages.length, totalChars });
-  return { pages, totalChars };
-}
-
-async function extractDocx(bytes: Uint8Array): Promise<ExtractResult> {
-  assertSafeZip(bytes);
-  const buf = Buffer.from(bytes);
-  const result = await mammoth.extractRawText({ buffer: buf });
-  const text = result.value;
-  logger.debug("DOCX extracted", { totalChars: text.length });
-  return { pages: [{ text }], totalChars: text.length };
-}
-
-function extractHtml(bytes: Uint8Array): ExtractResult {
-  const html = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-  const $ = cheerio.load(html);
-  $("script, style, noscript").remove();
-  const text =
-    $("body").text().trim() || $.root().text().trim();
-  logger.debug("HTML extracted", { totalChars: text.length });
-  return { pages: [{ text }], totalChars: text.length };
 }
 
 function extractText_(bytes: Uint8Array): ExtractResult {

@@ -90,7 +90,7 @@ All names are snake_case; so are the JSON payloads. The exact arg lists live in 
 | `create_widget` | Add a catalog widget. Needs `origin`, `widget_id`, and JSON-object strings for `data_args_json` and `ui_args_json`. Not for `rich_note`; see `add_generative_widget`. |
 | `add_generative_widget` | Add a note, HTML, table or chart. `note` and `html`: `data_json` is the raw string. `table`: a JSON array of objects. `chart`: array of objects plus `chart_params_json` with `chartType`, `xKey` and a non-empty `yKey`. Response carries `widget_uuid`; use that UUID for later layout changes. |
 | `read_widget` | State of one widget on the dashboard. Prefer `widget_uuid`; `widget_id` only when one instance of the id exists on the target. |
-| `update_widget` | Change `data_args_json` or `ui_args_json` on an existing widget. Does not move or resize. |
+| `update_widget` | Change data or UI settings on an existing widget. Send only the plugin settings the user asked to change under `ui_args.config` (`config` within `ui_args_json` on the sidecar). Omitted keys keep their saved overrides. Use `update_widget_layout` to move or resize. |
 | `delete_widget` | Remove one widget. |
 | `update_widget_layout` | Move or resize one widget. The grid is 40 columns wide: full width `w=40`, half `w=20`, quarter `w=10`. Typical minimums `min_w=8`, `min_h=4`. A `navigation_bar` at `y=0 h=2` pushes the first content row to `y=2`. |
 | `get_widget_data` | Fetch the current data of a widget. |

@@ -66,6 +66,25 @@ describe("runPluginArtifact", () => {
     expect(artifact.uuid).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  it("asks the web app to place the component on the dashboard when add_to_dashboard is set", () => {
+    const context = ctx();
+    const out = runPluginArtifact(
+      { component: "chart-kit/plain", name: "Sales", data: { rows: [{ x: "jan", y: 3 }] }, add_to_dashboard: true },
+      context,
+    );
+
+    expect(out).toContain("placed it on the user's current dashboard");
+    expect(shown(context)[0].add_to_dashboard).toBe(true);
+  });
+
+  it("leaves the component in the chat only, without add_to_dashboard", () => {
+    const context = ctx();
+    const out = runPluginArtifact({ component: "chart-kit/plain", name: "Sales", data: { rows: [] } }, context);
+
+    expect(out).toContain("The user can add it to a dashboard from its card.");
+    expect(shown(context)[0]).not.toHaveProperty("add_to_dashboard");
+  });
+
   it("fills a property of the data with the rows of a loaded table", () => {
     const context = ctx([["sales", [{ x: "jan", y: 3 }, { x: "feb", y: 5 }]]]);
     const out = runPluginArtifact(
@@ -79,6 +98,12 @@ describe("runPluginArtifact", () => {
 
   it("takes a loaded table as it is", () => {
     const context = ctx([["sales", [{ x: "jan", y: 3 }]]]);
+    runPluginArtifact({ component: "chart-kit/bars", name: "S", from_table_id: "sales", rows_key: "rows" }, context);
+    expect(shown(context)[0].data).toEqual({ rows: [{ x: "jan", y: 3 }] });
+  });
+
+  it("counts only declared SQL row fields toward the component size limit", () => {
+    const context = ctx([["sales", [{ x: "jan", y: 3, extra: "x".repeat(300_000) }]]]);
     runPluginArtifact({ component: "chart-kit/bars", name: "S", from_table_id: "sales", rows_key: "rows" }, context);
     expect(shown(context)[0].data).toEqual({ rows: [{ x: "jan", y: 3 }] });
   });

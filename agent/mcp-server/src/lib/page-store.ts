@@ -1,5 +1,7 @@
 import { createBoundedCache, sweepEvery } from "../../../src/lib/bounded-cache.ts";
 
+import type { FetchedPage } from "../../../src/lib/html-page.ts";
+
 const PAGE_TTL_MS = 30 * 60 * 1000;
 const MAX_PAGES_PER_CHAT = 6;
 const MAX_CHARS_PER_CHAT = 12_000_000;
@@ -12,13 +14,14 @@ export interface HeldPage {
   title: string;
   contentType: string;
   source: string;
+  image?: FetchedPage["image"];
   markdown: string;
   fetchedAt: number;
 }
 
 const weighPages = (pages: Map<string, HeldPage>): number => {
   let total = 0;
-  for (const page of pages.values()) total += page.source.length + page.markdown.length;
+  for (const page of pages.values()) total += page.source.length + page.markdown.length + (page.image?.base64.length ?? 0);
   return total;
 };
 

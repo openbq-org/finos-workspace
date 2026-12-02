@@ -1,7 +1,10 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import { expect } from "expect";
 import type { Redis } from "ioredis";
+import { listDocumentsHandler } from "../../../../../../mcp-server/src/tools/backend/documents/list-documents.ts";
+import { documentExtractionProfile } from "../../../../../../mcp-server/src/tools/backend/documents/ingest.ts";
 import {
+  indexDocument,
   upsertDocument,
   listDocuments,
   hasDocument,
@@ -56,6 +59,24 @@ describe("doc store — basic CRUD", () => {
     expect(hasDocument("c1", "doc-1")).toBe(true);
     expect(hasDocument("c1", "doc-3")).toBe(false);
     expect(hasDocument("c2", "doc-2")).toBe(false);
+  });
+
+  it("lists fresh attachments alongside indexed documents without indexing or duplicating them", async () => {
+    const indexed = makeDoc("indexed", 3);
+    await indexDocument("c1", indexed, Buffer.from("sample"), documentExtractionProfile("pdf"), async () => indexed);
+    await upsertDocument("c2", makeDoc("other-chat", 1));
+    const result = await listDocumentsHandler({
+      "x-agent-conversation-id": "c1",
+      "x-agent-documents": [
+        { id: "fresh", name: "new.xlsx", format: "xlsx" },
+        { id: "indexed", name: "indexed.pdf", format: "pdf" },
+      ],
+    });
+    expect(result.content).toEqual([{
+      type: "text",
+      text: '2 documents attached:\n- "new.xlsx" (id=fresh, format=xlsx)\n- "indexed.pdf" (id=indexed, format=pdf, 3 chunks)',
+    }]);
+    expect(hasDocument("c1", "fresh")).toBe(false);
   });
 
   it("overwrites on upsert with same id", async () => {
@@ -159,7 +180,7 @@ describe("doc store — redis persistence", () => {
     expect(docs[0].chunks).toHaveLength(1);
   });
 
-  it("ensureHydrated is idempotent within a process lifetime", async () => {
+  it("refreshes a chat changed by another replica", async () => {
     const doc = makeDoc("doc-once", 1);
     mock.hashes.set("agent:doc:c3", new Map([["doc-once", JSON.stringify(doc)]]));
 
@@ -170,6 +191,6 @@ describe("doc store — redis persistence", () => {
     );
     await ensureHydrated("c3");
     const docs = listDocuments("c3");
-    expect(docs.map((d) => d.id)).toEqual(["doc-once"]);
+    expect(docs.map((d) => d.id)).toEqual(["doc-twice"]);
   });
 });

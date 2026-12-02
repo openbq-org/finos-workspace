@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import { expect } from "expect";
-import { buildMessages } from "../../../../src/agent/messages.ts";
+import { buildMessages, buildTurnMessages } from "../../../../src/agent/messages.ts";
 import type { QueryRequest } from "../../../../src/protocol/types.ts";
 
 function req(overrides: Partial<QueryRequest> = {}): QueryRequest {
@@ -8,6 +8,18 @@ function req(overrides: Partial<QueryRequest> = {}): QueryRequest {
 }
 
 describe("buildMessages", () => {
+  it("bounds all selected skill text while keeping the current question before the tool results", () => {
+    const { messages, firstResultIndex } = buildTurnMessages(req({
+      selected_skills: [1, 2].map((number) => ({
+        slug: `skill-${number}`, description: "Summarize tables", source: "forced_slash", contentMarkdown: "a".repeat(25_000),
+      })),
+      messages: [{ role: "human", content: "Which values changed?" }, { role: "ai", content: "Checking." }],
+    }));
+    expect(String(messages[1].content)).toContain("more characters are not shown");
+    expect(String(messages[1].content).length).toBeLessThan(31_000);
+    expect(messages[firstResultIndex - 1].content).toBe("Which values changed?");
+    expect(messages[firstResultIndex].content).toBe("Checking.");
+  });
   it("always emits system prompt as the first message", () => {
     const out = buildMessages(req());
     expect(out[0].role).toBe("system");

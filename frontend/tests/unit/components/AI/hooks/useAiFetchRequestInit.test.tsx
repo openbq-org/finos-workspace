@@ -24,28 +24,39 @@ const mockState = vi.hoisted(() => {
 
   return {
     allWidget,
-    selectedCopilot,
+    selectedCopilot: selectedCopilot as typeof selectedCopilot & {
+      models?: { id: string; name: string }[];
+    },
+    chatModels: {} as Record<string, string>,
+    activeChat: "chat-1",
     temporaryWidgets: [] as CopilotWidget[],
     tools: [] as Record<string, unknown>[],
+    artifacts: [] as ArtifactT[],
+    builtinRetrieval: false,
+    enumerate: vi.fn(),
     servers: [] as Record<string, unknown>[],
     catalog: {} as Record<string, Record<string, unknown>>,
     customFeatureStates: {} as Record<string, boolean | string>,
   };
 });
 
+vi.mock("~/components/AI/hooks/useBuiltinAgentDescriptor", () => ({
+  useBuiltinAgentDescriptor: () => ({ artifact_retrieval: mockState.builtinRetrieval }),
+}));
 vi.mock("react-router-dom", () => ({ useParams: () => ({ id: "dashboard-1" }) }));
 vi.mock("~/components/AI/hooks/useGetCopilotRequestHeaders", () => ({
-  useGetCopilotRequestHeaders: () => () => ({
+  useGetCopilotRequestHeaders: () => (trace: string) => ({
     "Content-Type": "application/json",
-    "X-Trace-Id": "chat-1",
+    "X-Trace-Id": trace,
   }),
 }));
 vi.mock("~/components/AI/hooks/useGetFinalMessagesAndWidgets", () => ({
-  useGetFinalMessagesAndWidgets: () => async () => ({
-    finalMessages: [{ role: "human", content: "hello" }],
-    finalDashboardWidgets: [],
-    mentionWidgets: [],
-  }),
+  useGetFinalMessagesAndWidgets:
+    () => async (_agent: unknown, chat: { uuid: string }) => ({
+      finalMessages: [{ role: "human", content: chat.uuid }],
+      finalDashboardWidgets: [],
+      mentionWidgets: [],
+    }),
 }));
 vi.mock("~/lib/constants", async (importOriginal) => ({
   ...((await importOriginal()) as Record<string, unknown>),
@@ -63,8 +74,13 @@ vi.mock("~/lib/state/copilot", async (importOriginal) => ({
   useShallowCopilotStore: (selector: (state: Record<string, unknown>) => unknown) =>
     selector({
       selectedCopilot: mockState.selectedCopilot,
-      getCurrentChat: () => ({ id: "chat-1" }),
-      getCurrentChatArtifacts: () => [],
+      getCurrentChat: () => ({
+        uuid: mockState.activeChat,
+        selectedModelByAgent: mockState.chatModels,
+        artifacts: mockState.artifacts,
+      }),
+      getChat: (uuid: string) => ({ uuid, artifacts: [] }),
+      selectedModelByAgent: {},
       customFeatureStates: mockState.customFeatureStates,
       orchestrationModeEnabled: false,
     }),
@@ -74,9 +90,13 @@ vi.mock("~/lib/state/copilotData", () => ({
     selector({
       widgetSubsetData: [],
       copilotWidgetsLastUpdated: 0,
-      getCopilotWidgets: () => ({
+      copilotWidgets: { temporaryWidgets: mockState.temporaryWidgets },
+      getCopilotWidgets: (
+        _agent: unknown,
+        snapshot?: { temporaryWidgets: CopilotWidget[] },
+      ) => ({
         selectedWidgets: [],
-        temporaryWidgets: mockState.temporaryWidgets,
+        temporaryWidgets: snapshot?.temporaryWidgets ?? mockState.temporaryWidgets,
         allWidgets: [mockState.allWidget],
         workspaceState: {
           agents: [],
@@ -91,7 +111,7 @@ vi.mock("~/lib/state/copilotData", () => ({
 vi.mock("~/lib/state/mcpTools", () => ({
   useShallowMcpToolsStore: (selector: (state: Record<string, unknown>) => unknown) =>
     selector({
-      getEnabledToolsForAgent: vi.fn(async () => mockState.tools),
+      getEnabledToolsForAgent: mockState.enumerate,
       getEnabledToolCount: () => mockState.tools.length,
     }),
   useMcpToolsStore: { getState: () => ({ servers: mockState.servers }) },
@@ -117,7 +137,7 @@ vi.mock("~/lib/state/skillsLibrary", () => ({
 vi.mock("~/lib/utils", () => ({ extractUrlsFromText: () => [] }));
 
 import { useAiFetchRequestInit } from "~/components/AI/hooks/useAiFetchRequestInit";
-import type { CopilotWidget } from "~/lib/state/copilot";
+import type { ArtifactT, CopilotWidget } from "~/lib/state/copilot";
 import { useCopilotAccessStore } from "~/lib/state/copilotAccess";
 
 async function getPayloads() {
@@ -152,14 +172,59 @@ const makeAttachmentWidget = (uuid: string, name: string) => ({
 describe("useAiFetchRequestInit", () => {
   beforeEach(() => {
     mockState.selectedCopilot.features["widget-global-search"] = true;
+    mockState.activeChat = "chat-1";
+    mockState.chatModels = {};
+    delete mockState.selectedCopilot.models;
     mockState.temporaryWidgets = [];
     mockState.tools = [];
+    mockState.artifacts = [];
+    mockState.builtinRetrieval = false;
+    mockState.enumerate.mockClear().mockImplementation(async () => mockState.tools);
     mockState.servers = [];
     mockState.catalog = {};
     mockState.selectedCopilot.features["mcp-tools"] = false;
     mockState.customFeatureStates = {};
     delete (mockState.selectedCopilot.features as Record<string, unknown>).model;
     useCopilotAccessStore.setState({ access: null });
+  });
+
+  it("keeps the originating chat's trace, history, uploads and model on its background requests", async () => {
+    mockState.selectedCopilot.models = [
+      { id: "small", name: "Small" },
+      { id: "large", name: "Large" },
+    ];
+    mockState.chatModels = { "default-copilot": "large" };
+    useCopilotAccessStore.setState({
+      access: {
+        models: ["small", "large"].map((model_id) => ({
+          agent_id: "default_agent",
+          model_id,
+        })),
+        mcp: [],
+      },
+    });
+    mockState.temporaryWidgets = [makeAttachmentWidget("first", "first.pdf")];
+    const { result, rerender } = renderHook(() => useAiFetchRequestInit());
+    const [query, continuation] = result.current;
+    mockState.activeChat = "chat-2";
+    mockState.chatModels = { "default-copilot": "small" };
+    mockState.temporaryWidgets = [makeAttachmentWidget("second", "second.pdf")];
+    rerender();
+
+    const props = { chatUuid: "chat-1", abortSignal: new AbortController().signal };
+    const requests = [
+      await query({ ...props, incomingMessage: "investigate" }),
+      await continuation({ ...props, xHeaders: {} }),
+    ];
+    for (const { init } of requests) {
+      expect(init.headers).toMatchObject({ "X-Trace-Id": "chat-1" });
+      const payload = JSON.parse(init.body as string);
+      expect(payload.messages).toEqual([{ role: "human", content: "chat-1" }]);
+      expect(
+        payload.widgets.primary.map((widget: CopilotWidget) => widget.widget_id),
+      ).toEqual(["file-first"]);
+      expect(payload.model).toBe("large");
+    }
   });
 
   describe("an agent that offers its models through its model setting", () => {
@@ -186,6 +251,14 @@ describe("useAiFetchRequestInit", () => {
       };
     });
 
+    it("uses this chat's model preference over the legacy setting", async () => {
+      grant("small", "large");
+      mockState.customFeatureStates = { model: "small" };
+      mockState.chatModels = { "default-copilot": "large" };
+      for (const payload of await getPayloads())
+        expect(payload.workspace_options.model).toBe("large");
+    });
+
     it("sends the model the user picked when their roles grant it", async () => {
       grant("large", "small");
       mockState.customFeatureStates = { model: "small" };
@@ -203,6 +276,53 @@ describe("useAiFetchRequestInit", () => {
         expect(payload.workspace_options.model).toBe("small");
       }
     });
+  });
+
+  it("skips MCP discovery when the agent does not offer MCP tools", async () => {
+    await getPayloads();
+    expect(mockState.enumerate).not.toHaveBeenCalled();
+  });
+
+  it("offers chat artifacts as widget references on initial and follow-up requests for capable agents", async () => {
+    mockState.artifacts = [
+      { uuid: "old", type: "html", name: "Report", content: "<p>previous content</p>" },
+    ];
+    for (const legacyPayload of await getPayloads())
+      expect(JSON.stringify(legacyPayload.context)).toContain("previous content");
+    mockState.builtinRetrieval = true;
+    for (const payload of await getPayloads()) {
+      expect(payload.widgets.secondary).toContainEqual(
+        expect.objectContaining({
+          origin: "Workspace",
+          widget_id: "chat-artifact:chat-1:old",
+          name: "Report",
+          widget_type: "html",
+        }),
+      );
+      expect(JSON.stringify(payload)).not.toContain("previous content");
+    }
+  });
+
+  it("tells the agent when the user switched Web Search off, and when on", async () => {
+    (mockState.selectedCopilot.features as Record<string, unknown>)[
+      "workspace-web-search"
+    ] = {
+      label: "Web Search",
+      default: true,
+    };
+    try {
+      mockState.customFeatureStates = { "workspace-web-search": false };
+      for (const payload of await getPayloads())
+        expect(payload.workspace_options["workspace-web-search"]).toBe(false);
+
+      mockState.customFeatureStates = { "workspace-web-search": true };
+      for (const payload of await getPayloads())
+        expect(payload.workspace_options["workspace-web-search"]).toBe(true);
+    } finally {
+      delete (mockState.selectedCopilot.features as Record<string, unknown>)[
+        "workspace-web-search"
+      ];
+    }
   });
 
   it("sends no provider keys: the agent gets them from the API", async () => {
@@ -302,13 +422,21 @@ describe("useAiFetchRequestInit", () => {
 
   it("sends a picked skill of the agent's by its slug, without instructions", async () => {
     const { result } = renderHook(() => useAiFetchRequestInit());
-    const [getQueryFetchParams] = result.current;
+    const [getQueryFetchParams, getFunctionCallFetchParams] = result.current;
 
-    const { init } = await getQueryFetchParams({
+    const { init, selectedSkills } = await getQueryFetchParams({
       incomingMessage: "/skill:html-report make a report",
       abortSignal: new AbortController().signal,
     });
 
+    const continuation = await getFunctionCallFetchParams({
+      xHeaders: {},
+      selectedSkills,
+      abortSignal: new AbortController().signal,
+    });
+    expect(JSON.parse(continuation.init.body as string).selected_skills).toEqual(
+      JSON.parse(init.body as string).selected_skills,
+    );
     expect(JSON.parse(init.body as string).selected_skills).toEqual([
       { slug: "html-report", description: "HTML reports", source: "forced_slash" },
     ]);

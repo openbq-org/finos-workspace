@@ -3,6 +3,8 @@ import { expect } from "expect";
 import { fn } from "jest-mock";
 import { logicalUrl } from "../../helpers/logical-url.ts";
 process.env.AGENT_AUTH = "none";
+process.env.WEB_SEARCH_PROVIDER = "tinyfish";
+process.env.TINYFISH_API_KEY = "test-key";
 const { default: server } = await import("../../../mcp-server/src/server.ts");
 
 const realFetch = globalThis.fetch;
@@ -59,6 +61,7 @@ describe("MCP server — clients that run at the same time", () => {
     const reply = await message(await post({ jsonrpc: "2.0", id: 7, method: "tools/list", params: {} }));
     expect(reply.id).toBe(7);
     const names = (reply as unknown as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name);
+    expect(names).toContain("list_documents");
     expect(names).toContain("web_search");
     expect(names).toContain("fetch_webpage");
   });

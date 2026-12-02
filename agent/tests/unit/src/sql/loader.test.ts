@@ -60,11 +60,11 @@ describe("analyzeTable", () => {
     expect(t.columns.map((c) => c.originalName)).toEqual(["a", "A", "foo bar", "foo-bar"]);
   });
 
-  it("documented limit: rows beyond the 500-row cap can still fall back to TEXT", () => {
+  it("includes numeric columns that first appear in the last row", () => {
     const rows = Array.from({ length: 600 }, (_, i) =>
-      i === 599 ? { x: 5 } : { x: null },
+      i === 599 ? { id: i, x: 5 } : { id: i },
     );
-    expect(analyzeTable("p", rows).columns[0].type).toBe("TEXT");
+    expect(analyzeTable("p", rows).columns[1]).toEqual({ originalName: "x", name: "x", type: "INTEGER" });
   });
 
   it("preserves originalName even when sanitized differs", () => {

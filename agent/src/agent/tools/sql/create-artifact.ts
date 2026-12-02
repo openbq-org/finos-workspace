@@ -1,7 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { buildDb, tableNotFoundMessage } from "./db.ts";
-import { availableTablesHint } from "./error-hints.ts";
+import { queryRows, sqlQueryError, buildDb, tableNotFoundMessage } from "./db.ts";
 import { rejectUnsafeSql, rejectUnsafeTableName } from "./safety.ts";
 import { messageArtifact } from "../../../protocol/events.ts";
 import { htmlTableArtifact } from "../../../protocol/html-table.ts";
@@ -13,6 +12,7 @@ import { runSqlIsolated } from "./isolated.ts";
 const logger = getLogger(["app", "tools", "sql", "create_artifact"]);
 
 const MAX_ARTIFACT_ROWS = 500;
+const MAX_PREVIEW_BYTES = 1024 * 1024;
 
 const tableSpec = z.object({
   type: z.literal("table").describe("Use literal 'table' for table artifacts."),
@@ -57,12 +57,12 @@ export const createArtifactSchema = z.object({
 });
 
 export const createArtifactDescription =
-  "Render a table in the workspace conversation (as an HTML artifact). " +
+  "Render a static HTML table in chat when the user requests one or no offered table component fits. For a table in chat, prefer a suitable offered table component. " +
   "Provide exactly one of: `sql` (queries shipped tables), `data` (raw rows), or `from_table_id` (rows from a loaded table); omit unused source fields instead of sending null. " +
   "If you use `sql`, omit `from_table_id` and `data`. If you use `from_table_id`, omit `sql` and `data`. If you use `data`, omit `sql` and `from_table_id`. " +
   "execute_sql result sets and CTE aliases are not persistent tables; to render a previous CTE, include the full WITH query in `sql`. " +
-  "For CSV/export/download/full-table requests, render a table from SQL/data instead of pasting raw rows into the final response. " +
-  "This tool draws tables only. For a chart, write the HTML or SVG yourself with create_html_artifact and follow the `html-chart` skill. " +
+  `The inline table shows up to ${MAX_ARTIFACT_ROWS} rows. Report both counts when it shows a preview. A downloadable file requires a separate export tool. ` +
+  "This tool draws tables only. For charts, follow the html-chart skill and use a matching offered chart component or create_html_artifact for HTML/SVG. " +
   "Use only column names that exist in the selected rows. " +
   "For UNION/INTERSECT/EXCEPT queries, put custom sort expressions in an outer SELECT or output sort_key alias; SQLite does not allow ORDER BY CASE directly on a compound SELECT. " +
   "Do not switch to `data` unless you are passing raw row objects. " +
@@ -90,27 +90,45 @@ export interface CreateArtifactArgs {
 export function readSourceRows(
   source: { sql?: string; fromTableId?: string },
   pendingTables: Map<string, Record<string, unknown>[]>,
-): { rows: Record<string, unknown>[] } | { error: string } {
+  limits: { maxRows?: number; maxBytes: number; columns?: string[] },
+): { rows: Record<string, unknown>[]; totalRows: number } | { error: string } {
   const denyMsg = source.fromTableId
     ? rejectUnsafeTableName(source.fromTableId)
     : rejectUnsafeSql(source.sql ?? "");
   if (denyMsg) return { error: denyMsg };
-  const { db, loaded } = buildDb(pendingTables);
+  const { db, loaded, limited } = buildDb(pendingTables);
   try {
-    if (source.fromTableId) {
-      if (!loaded.some((t) => t.tableName === source.fromTableId)) {
-        return { error: `Error: ${tableNotFoundMessage(source.fromTableId, loaded)}` };
+    if (source.fromTableId && !loaded.some((t) => t.tableName === source.fromTableId)) {
+      return { error: `Error: ${limited.get(source.fromTableId.toLowerCase()) ?? tableNotFoundMessage(source.fromTableId, loaded)}` };
+    }
+    const sql = source.fromTableId ? `SELECT * FROM "${source.fromTableId}"` : source.sql ?? "";
+    const rows: Record<string, unknown>[] = [];
+    let totalRows = 0;
+    let remaining = limits.maxBytes - 2;
+    for (const sourceRow of queryRows(db, sql)) {
+      totalRows++;
+      if (limits.maxRows !== undefined && (rows.length >= limits.maxRows || remaining <= 0)) continue;
+      const row = limits.columns
+        ? Object.fromEntries(limits.columns.filter((key) => Object.hasOwn(sourceRow, key)).map((key) => [key, sourceRow[key]]))
+        : sourceRow;
+      const oversized = Object.values(row).some((value) =>
+        (typeof value === "string" && value.length > remaining) ||
+        (ArrayBuffer.isView(value) && value.byteLength > remaining),
+      );
+      const bytes = oversized ? Infinity : Buffer.byteLength(JSON.stringify(row)) + (rows.length ? 1 : 0);
+      if (bytes > remaining) {
+        if (limits.maxRows === undefined || rows.length === 0) {
+          return { error: `Error: the query rows exceed the ${limits.maxBytes} byte limit. Select fewer rows or columns.` };
+        }
+        remaining = 0;
+        continue;
       }
-      return {
-        rows: db.prepare(`SELECT * FROM "${source.fromTableId}"`).all() as Record<string, unknown>[],
-      };
+      remaining -= bytes;
+      rows.push(row);
     }
-    try {
-      return { rows: db.prepare(source.sql ?? "").all() as Record<string, unknown>[] };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return { error: `SQL error: ${msg}.${availableTablesHint(loaded)}` };
-    }
+    return { rows, totalRows };
+  } catch (err) {
+    return { error: sqlQueryError(err, loaded, limited) };
   } finally {
     db.close();
   }
@@ -127,54 +145,46 @@ export function runCreateArtifact(
   const hasDataSource = data !== undefined && (data.length > 0 || (!sql && !rawFromTableId));
   const fromTableId = rawFromTableId;
   const via = fromTableId ? "from_table_id" : sql ? "sql" : "data";
-  const sqlPreview = sql ? sql.replace(/\s+/g, " ").slice(0, 300) : null;
-  logger.info(
-    `create_artifact entry kind=${args.artifact.type} via=${via} name=${JSON.stringify(args.artifact.name)}${sqlPreview ? ` sql="${sqlPreview}"` : ""}`,
-    { hasSql: !!sql, hasData: hasDataSource, fromTableId },
-  );
+  logger.info("create_artifact entry", { via });
 
   const sourceCount =
     (sql ? 1 : 0) + (hasDataSource ? 1 : 0) + (rawFromTableId ? 1 : 0);
   if (sourceCount === 0) {
-    return "Error: provide one of `sql`, `data`, or `from_table_id`.";
+    const message = "Error: provide one of `sql`, `data`, or `from_table_id` at the top level alongside `artifact`.";
+    if (ctx.pendingTables.size === 1) {
+      const [tableName] = ctx.pendingTables.keys();
+      return `${message} To show the loaded table as it is, retry create_artifact with ${JSON.stringify({ from_table_id: tableName, artifact: args.artifact })}.`;
+    }
+    return message;
   }
   if (sourceCount > 1) {
     return "Error: pass exactly one of `sql`, `data`, or `from_table_id` — not multiple.";
   }
 
   let rows: Record<string, unknown>[];
+  let totalRows: number;
   if (fromTableId || sql) {
-    const read = readSourceRows({ sql, fromTableId }, ctx.pendingTables);
+    const read = readSourceRows({ sql, fromTableId }, ctx.pendingTables, { maxRows: MAX_ARTIFACT_ROWS, maxBytes: MAX_PREVIEW_BYTES });
     if ("error" in read) return read.error;
     rows = read.rows;
+    totalRows = read.totalRows;
   } else {
-    rows = data!;
+    rows = data!.slice(0, MAX_ARTIFACT_ROWS);
+    totalRows = data!.length;
   }
 
   if (rows.length === 0) {
     return "No rows — query returned empty or `data` was empty.";
   }
-  if (rows.length > MAX_ARTIFACT_ROWS) {
-    rows = rows.slice(0, MAX_ARTIFACT_ROWS);
-  }
-
-  const artifact = htmlTableArtifact(args.artifact.name, args.artifact.description, rows);
+  const truncated = rows.length < totalRows;
+  const rowCount = truncated ? `${rows.length} of ${totalRows}` : String(totalRows);
+  const caption = truncated ? `Preview showing the first ${rowCount} rows.` : undefined;
+  const artifact = htmlTableArtifact(args.artifact.name, args.artifact.description, rows, caption);
   ctx.artifactQueue.push(messageArtifact(artifact));
-  const firstRowKeys = Object.keys(rows[0] ?? {});
-  const firstRowPreview = (JSON.stringify(rows[0] ?? {}) ?? "undefined").slice(0, 400);
-  const totalMs = Date.now() - startedAt;
-  logger.info(
-    "create_artifact exit kind={kind} rows={rows} ms={totalMs} cols=[{firstRowKeys}] firstRow={firstRowPreview}",
-    {
-      kind: args.artifact.type,
-      rows: rows.length,
-      totalMs,
-      firstRowKeys: firstRowKeys.join(", "),
-      firstRowPreview,
-    },
-  );
+  logger.info("create_artifact exit", { shownRows: rows.length, totalRows, totalMs: Date.now() - startedAt });
   return (
-    `Created ${args.artifact.type} artifact "${args.artifact.name}" from ${rows.length} rows. ` +
+    `Created ${args.artifact.type} artifact "${args.artifact.name}" from ${rowCount} rows. ` +
+    (truncated ? "Report the displayed and total row counts when describing this preview. " : "") +
     "The artifact is now rendered in the workspace. Don't repeat the raw data in your text response."
   );
 }

@@ -13,6 +13,8 @@ import { useWorkspaceBridgeCommandHandler } from "./useWorkspaceBridgeCommandHan
 type ExecuteWorkspaceTool = (
   toolName: string,
   parameters?: Record<string, unknown>,
+  signal?: AbortSignal,
+  chatUuid?: string,
 ) => Promise<CopilotDataT[]>;
 
 function asToolResult(result: unknown): CopilotDataT[] {
@@ -41,19 +43,26 @@ export function useWorkspaceToolExecutor(): ExecuteWorkspaceTool {
   const runCommand = useWorkspaceBridgeCommandHandler();
 
   return useCallback<ExecuteWorkspaceTool>(
-    async (toolName, parameters) => {
+    async (toolName, parameters, signal, chatUuid) => {
       const name = workspaceToolName(toolName);
       try {
-        const prepared = await prepareWorkspaceToolCall(name, parameters ?? {});
+        signal?.throwIfAborted();
+        const prepared = await prepareWorkspaceToolCall(name, parameters ?? {}, signal);
+        signal?.throwIfAborted();
         if (!prepared.command) {
           return asToolResult(
             prepared.result ?? failure(name, `${name} has no command to run.`),
           );
         }
         return asToolResult(
-          await runCommand(prepared.command as WorkspaceBridgeCommand),
+          await runCommand(
+            prepared.command as WorkspaceBridgeCommand,
+            chatUuid,
+            signal,
+          ),
         );
       } catch (error) {
+        signal?.throwIfAborted();
         return asToolResult(failure(name, reasonOf(error)));
       }
     },

@@ -18,6 +18,10 @@ import {
   dispatchUpdateWidget,
   triggerCustomEvent,
 } from "~/lib/utils";
+import {
+  CHAT_ARTIFACT_WIDGET_PREFIX,
+  findChatArtifactWidget,
+} from "~/lib/utils/chatArtifactWidget";
 import { isTruthyRecord } from "~/lib/utils/values";
 import { isStoredParamValue } from "~/lib/utils/widgetParams";
 import { Button } from "../ds/atoms/Button";
@@ -157,6 +161,15 @@ const Citation = forwardRef<HTMLDivElement, CitationProps>((props, _ref) => {
     return { widgetId, originalWidgetId, widgetOrigin };
   }, [content.source_info]);
   const isIframeMcpCitation = content.source_info?.metadata?.iframe_mcp === true;
+  const isChatArtifact =
+    content.source_info?.type === "widget" &&
+    sourceInfo.widgetOrigin === "Workspace" &&
+    content.source_info.widget_id?.startsWith(CHAT_ARTIFACT_WIDGET_PREFIX) === true;
+  const chatArtifact = useShallowCopilotStore((state) =>
+    isChatArtifact
+      ? findChatArtifactWidget(state.getCurrentChat(), sourceInfo.widgetId)
+      : undefined,
+  );
 
   const currentDashboardSignatureMatch = useMemo(() => {
     if (!content.source_info) return null;
@@ -314,7 +327,8 @@ const Citation = forwardRef<HTMLDivElement, CitationProps>((props, _ref) => {
     const fileDetail = content.details?.find(
       (detail) => detail && ("Filename" in detail || "File" in detail),
     );
-    const citationIcon = ICON_MAP[fileDetail ? "file" : citationType];
+    const citationIcon =
+      ICON_MAP[isChatArtifact ? "artifact" : fileDetail ? "file" : citationType];
 
     const matchedWidget = currentDashboardSignatureMatch || dashboardWidget;
 
@@ -330,8 +344,9 @@ const Citation = forwardRef<HTMLDivElement, CitationProps>((props, _ref) => {
         ? content.source_info?.name.slice(0, -6)
         : content.source_info?.name;
 
-    let label =
-      matchedWidget?.name || widgetToAdd?.name || sourceName || index.toString();
+    let label = isChatArtifact
+      ? content.source_info.name
+      : matchedWidget?.name || widgetToAdd?.name || sourceName || index.toString();
     const isMatchingCitation =
       content.source_info?.metadata?.matching === true || isIframeMcpCitation;
     if (isMatchingCitation) label = `${label}*`;
@@ -377,6 +392,7 @@ const Citation = forwardRef<HTMLDivElement, CitationProps>((props, _ref) => {
     index,
     currentDashboardSignatureMatch,
     isIframeMcpCitation,
+    isChatArtifact,
   ]);
 
   const { highlightWidget, isFullscreen, toggleFullscreen, getCurrentChatArtifact } =
@@ -632,6 +648,10 @@ const Citation = forwardRef<HTMLDivElement, CitationProps>((props, _ref) => {
   ]);
 
   const citationButtonsProps = useMemo((): CitationCta[] => {
+    if (isChatArtifact)
+      return chatArtifact
+        ? []
+        : [{ kind: "hint", buttonLabel: "This artifact is no longer in the chat" }];
     const { citationType, elementIdToHighlight, fileDetail, matchedWidget } =
       citationInfo;
     const isMatchingCitation = content.source_info?.metadata?.matching === true;
@@ -749,6 +769,8 @@ const Citation = forwardRef<HTMLDivElement, CitationProps>((props, _ref) => {
     return [{ kind: "hint", buttonLabel: "Widget not on current dashboard" }];
   }, [
     citationInfo,
+    isChatArtifact,
+    chatArtifact,
     currentDashboardId,
     isWidgetOnDifferentTab,
     isExactWidgetOnCurrentDashboard,
@@ -858,10 +880,11 @@ const Citation = forwardRef<HTMLDivElement, CitationProps>((props, _ref) => {
 
   if (citationInfo?.citationIcon === undefined) return null;
 
+  const displayedArtifacts = chatArtifact ? [chatArtifact] : (content.artifacts ?? []);
   const hasContentAbove =
     citationInfo.citationType === "artifact"
       ? renderableDetails.length > 0
-      : renderableDetails.length > 0 || (content?.artifacts?.length ?? 0) > 0;
+      : renderableDetails.length > 0 || displayedArtifacts.length > 0;
 
   return (
     <HoverCard.Root open={isOpen} openDelay={300} onOpenChange={setIsOpen}>
@@ -874,8 +897,7 @@ const Citation = forwardRef<HTMLDivElement, CitationProps>((props, _ref) => {
             "bottom-full my-1 prose-sm z-60 flex animate-fade-in flex-col gap-1 rounded bg-light-50 p-2 text-light-600 text-xs dark:prose-invert font-medium dark:text-light-300 prose-p:my-1.5 shadow-sm dark:bg-dark-750 dark:shadow-[0_2px_10px_0_rgba(0,0,0,0.80)]",
             {
               "w-[400px]":
-                (content?.artifacts?.length ?? 0) > 0 &&
-                citationInfo.citationType !== "web",
+                displayedArtifacts.length > 0 && citationInfo.citationType !== "web",
               "max-w-[400px]": citationInfo.citationType !== "web",
               "max-w-[280px]": citationInfo.citationType === "web",
             },
@@ -897,7 +919,7 @@ const Citation = forwardRef<HTMLDivElement, CitationProps>((props, _ref) => {
                 ),
               )}
               <div className="space-y-3">
-                {content?.artifacts?.map((artifact, index) => (
+                {displayedArtifacts.map((artifact, index) => (
                   <Artifact key={index} artifact={artifact} />
                 ))}
               </div>

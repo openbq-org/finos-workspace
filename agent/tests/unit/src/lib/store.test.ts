@@ -200,6 +200,12 @@ describe("when the shared store cannot answer", () => {
       const held = await store.lease("l", 1);
       expect(held).not.toBeNull();
       expect(await store.lease("l", 1)).toBeNull();
+      await held!();
+      const next = await store.lease("l", 1);
+      expect(next).not.toBeNull();
+      await held!();
+      expect(await store.lease("l", 1)).toBeNull();
+      await next!();
 
       await store.putRecord("r", { n: "1" }, 60);
       expect(await store.addToRecord("r", "n", 1)).toBe(2);

@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import { expect } from "expect";
+import { getLogger } from "../../../../../../src/lib/logger.ts";
 import { runExecuteSql } from "../../../../../../src/agent/tools/sql/execute-sql.ts";
 
 const prices = [
@@ -50,7 +51,44 @@ describe("runExecuteSql — happy path", () => {
     const text = runExecuteSql({ sql: "SELECT * FROM big" }, ctx({ big }));
     expect(text).toContain("Rows: 1500");
     expect(text).toContain("TRUNCATED");
-    expect(text).toContain("first 1000");
+    const preview = JSON.parse(text.split("\n\n")[1]);
+    expect(text).toContain(`first ${preview.length}`);
+    expect(preview).toEqual(big.slice(0, preview.length));
+    expect(text.length).toBeLessThan(8_300);
+  });
+
+  it("counts the full result when a single value exceeds the preview budget", () => {
+    const wide = [{ payload: "a".repeat(100_000) }, { payload: "late" }];
+    const text = runExecuteSql({ sql: "SELECT * FROM wide" }, ctx({ wide }));
+    expect(text).toContain("Rows: 2 (TRUNCATED — showing first 0");
+    expect(JSON.parse(text.split("\n\n")[1])).toEqual([]);
+  });
+
+  it("aggregates all rows and includes a numeric column first populated on the final row", () => {
+    const sparse = Array.from({ length: 20_000 }, (_, i) => i === 19_999 ? { id: i, bonus: 7 } : { id: i });
+    const text = runExecuteSql({ sql: "SELECT count(*) AS n, sum(id) AS total, max(bonus) AS bonus FROM sparse" }, ctx({ sparse }));
+    expect(JSON.parse(text.split("\n\n")[1])).toEqual([{ n: 20_000, total: 199_990_000, bonus: 7 }]);
+  });
+
+  it("returns exact decimal strings for computed integers outside the JSON safe range", () => {
+    const result = runExecuteSql({ sql: "SELECT 9007199254740992 + 1 AS total, -9223372036854775807 AS negative" }, ctx());
+    expect(JSON.parse(result.split("\n\n")[1])).toEqual([{ total: "9007199254740993", negative: "-9223372036854775807" }]);
+  });
+
+  it("reports a table wider than SQLite supports without blocking another table", () => {
+    const wide = [Object.fromEntries(Array.from({ length: 2500 }, (_, i) => [`field_${i}`, i]))];
+    const tables = ctx({ wide, prices });
+    expect(runExecuteSql({ sql: "SELECT count(*) FROM wide" }, tables)).toContain("too many columns");
+    expect(runExecuteSql({ sql: "SELECT max(close) AS highest FROM prices" }, tables)).toContain('"highest": 300');
+  });
+
+  it("preserves text identifiers in a column that also contains numbers", () => {
+    const rows = [{ id: 123 }, { id: "00123" }];
+    const result = runExecuteSql({ sql: "SELECT id, typeof(id) AS storage FROM ids" }, ctx({ ids: rows }));
+    expect(JSON.parse(result.split("\n\n")[1])).toEqual([
+      { id: 123, storage: "integer" },
+      { id: "00123", storage: "text" },
+    ]);
   });
 
   it("sanitizes table names with non-identifier characters", () => {
@@ -97,7 +135,10 @@ describe("runExecuteSql — happy path", () => {
 });
 
 describe("runExecuteSql — errors", () => {
-  it("returns a hint listing available tables on bad SQL", () => {
+  it("returns a hint listing available tables on bad SQL and keeps the query out of logs", (t) => {
+    const logger = getLogger(["app", "tools", "sql", "execute_sql"]);
+    const info = t.mock.method(logger, "info", () => {});
+    const warn = t.mock.method(logger, "warn", () => {});
     const text = runExecuteSql(
       { sql: "SELECT * FROM does_not_exist" },
       ctx({ prices }),
@@ -106,6 +147,8 @@ describe("runExecuteSql — errors", () => {
     expect(text).toContain("Available tables:");
     expect(text).toContain('"prices"');
     expect(text).toContain("call get_widget_data");
+    const logged = [...info.mock.calls, ...warn.mock.calls].map((call) => call.arguments);
+    expect(JSON.stringify(logged)).not.toMatch(/SELECT|does_not_exist|prices/);
   });
 
   it("returns raw missing-column errors with loaded table context", () => {

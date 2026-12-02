@@ -455,6 +455,11 @@ describe("tool status formatting", () => {
     expect(artifact.generic).toBeUndefined();
     expect(artifact.details).toBeUndefined();
 
+    const preview = formatToolResultStatus(
+      "create_artifact", {}, 'Created table artifact "Large" from 500 of 600 rows.',
+    );
+    expect(preview.message).toBe('Rendered table preview "Large" showing 500 of 600 rows.');
+
     const table: TableInfo = {
       tableName: "energy_consumption__renewables_and_revenue",
       rowCount: 5,
@@ -750,6 +755,16 @@ describe("tool status formatting", () => {
     expect(loaded.message).toBe('Loaded "Chart page" data.');
     expect(loaded.details).toMatchObject({ widget: { chars: page.length } });
     expect(JSON.stringify(loaded).length).toBeLessThan(2_000);
+  });
+
+  it("reports the table size when a single widget row is too large for an inline preview", () => {
+    const row = { notes: "raw record".repeat(100_000) };
+    const [loaded] = formatWidgetDataLoadedStatuses(
+      [{ name: "Records", uuid: "records", content: JSON.stringify([row]) }], [],
+    );
+    expect(loaded.artifacts).toBeUndefined();
+    expect(loaded.details).toMatchObject({ tables: [{ rows: 1, columns: ["notes"] }] });
+    expect(JSON.stringify(loaded)).not.toContain("raw record");
   });
 
   it("does not either for a short text", () => {

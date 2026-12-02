@@ -85,7 +85,8 @@ describe("fetchWebpageHandler — happy path", () => {
     expect(text).toContain("Paragraph 0 says");
     expect(text).not.toContain("Paragraph 299 says");
     expect(text).toMatch(/Readable text \(\d+ characters in all; the first \d+\)/);
-    expect(text).toContain("inspect_webpage");
+    expect(text).toMatch(/overview ends at character \d+/);
+    expect(text).not.toContain("inspect_webpage");
     expect(text).toMatch(/page_id: p-[0-9a-f]{8}/);
   });
 
@@ -281,4 +282,26 @@ describe("fetchWebpageHandler — addresses the agent did not sign", () => {
     const res = await fetchWebpageHandler(call("https://example.com/anything"));
     expect(res.content[0].text).toContain("open");
   });
+});
+
+it("holds a signed image URL for scoped visual inspection and keeps its bytes out of the overview", async () => {
+  const previous = process.env.AGENT_VISION_MODEL;
+  process.env.AGENT_VISION_MODEL = "ollama:test";
+  const payload = "binary-source-marker";
+  const url = "https://example.com/figure.png";
+  mockFetch(() => new Response(payload, { headers: { "Content-Type": "image/png" } }));
+  try {
+    const res = await fetchWebpageHandler(call(url));
+    expect(res.content[0].text).toContain("view=visual");
+    const id = res.content[0].text.match(/page_id: (p-[a-f0-9]+)/)?.[1];
+    expect(getPage(CHAT, id!)?.image).toEqual({ format: "png", base64: Buffer.from(payload).toString("base64") });
+    expect(getPage(CHAT, id!)?.source).toBe("");
+    expect(getPage("other", id!)).toBeUndefined();
+    expect(res.content[0].text).not.toContain(Buffer.from(payload).toString("base64"));
+    const unscoped = await fetchWebpageHandler(callWithoutChat(url));
+    expect(unscoped.content[0].text).not.toContain("page_id");
+  } finally {
+    if (previous === undefined) delete process.env.AGENT_VISION_MODEL;
+    else process.env.AGENT_VISION_MODEL = previous;
+  }
 });

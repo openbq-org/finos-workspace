@@ -1,13 +1,15 @@
 import type { Store } from "../lib/store.ts";
 
+export type Billing = "workspace" | "personal-openai";
+
 export type Admission = { ok: true; release: () => void } | { ok: false; reason: "user" | "server" };
 
 export interface Limits {
   admit(userId: string): Promise<Admission>;
   acquire(userId: string): Promise<(() => void) | null>;
   running(): number;
-  startTurn(chatKey: string): Promise<void>;
-  inTurn(chatKey: string): Promise<boolean>;
+  startTurn(chatKey: string, billing?: Billing): Promise<void>;
+  turnBilling(chatKey: string): Promise<Billing | null>;
   noteRequest(chatKey: string): Promise<boolean>;
   helperCall(userId: string): Promise<boolean>;
   strike(userId: string): Promise<void>;
@@ -84,12 +86,14 @@ export function createLimits(options: LimitsOptions): Limits {
       return admission.ok ? admission.release : null;
     },
 
-    async startTurn(chatKey) {
-      await store.putRecord(key.turn(chatKey), { requests: "1" }, turnSeconds);
+    async startTurn(chatKey, billing = "workspace") {
+      await store.putRecord(key.turn(chatKey), { requests: "1", billing }, turnSeconds);
     },
 
-    async inTurn(chatKey) {
-      return (await store.getRecord(key.turn(chatKey))) !== null;
+    async turnBilling(chatKey) {
+      const record = await store.getRecord(key.turn(chatKey));
+      if (!record) return null;
+      return record.billing === "personal-openai" ? "personal-openai" : "workspace";
     },
 
     async noteRequest(chatKey) {

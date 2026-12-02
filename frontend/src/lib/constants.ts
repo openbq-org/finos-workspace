@@ -42,6 +42,9 @@ export const COPILOT_ACCEPTED_MIME_TYPES = {
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
   "image/png": [".png"],
   "image/jpeg": [".jpg", ".jpeg"],
+  "image/webp": [".webp"],
+  "image/svg+xml": [".svg"],
+  "image/gif": [".gif"],
 } as const;
 
 export const COPILOT_ACCEPTED_EXTENSIONS = Array.from(
@@ -120,6 +123,9 @@ export const AI_SUPPORTED_FILE_TYPES = [
   "jpg",
   "jpeg",
   "png",
+  "webp",
+  "svg",
+  "gif",
   "csv",
   "md",
   "txt",

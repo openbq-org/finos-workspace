@@ -19,6 +19,7 @@ const { clearAllModuleState } = await import("../../helpers/clear-state.ts");
 import type { Authorization, Result, WorkspaceClient } from "../../../src/auth/workspace-client.ts";
 import { modelKnowsTool } from "../../helpers/offered-tools.ts";
 import { logicalUrl } from "../../helpers/logical-url.ts";
+import type { AgentMcp } from "../../../src/mcp/agent-mcp.ts";
 
 const SECRET = "0123456789abcdef0123";
 const ENV = {
@@ -86,13 +87,14 @@ function workspaceStub(): Stub {
   return stub;
 }
 
-function appFor(stub: Stub, extraEnv: Record<string, string> = {}) {
+function appFor(stub: Stub, extraEnv: Record<string, string> = {}, agentMcp: AgentMcp | null = null) {
   const config = loadConfig({ ...ENV, ...extraEnv });
   const store = createLocalStore();
   return createApp({
     config,
     workspace: stub.workspace,
     store,
+    agentMcp,
     limits: createLimits({
       store,
       maxConcurrent: config.maxConcurrentQueries,
@@ -110,10 +112,11 @@ interface Ask {
   messages?: unknown[];
   model?: string;
   tools?: unknown[];
+  options?: Record<string, unknown>;
 }
 
 function ask(app: ReturnType<typeof appFor>, options: Ask = {}) {
-  const { token = "alice-token", chat = "chat-1", messages = [{ role: "human", content: "hello" }], model, tools = [queryDocuments] } = options;
+  const { token = "alice-token", chat = "chat-1", messages = [{ role: "human", content: "hello" }], model, tools = [queryDocuments], options: extra } = options;
   return app.request("/v1/query", {
     method: "POST",
     headers: {
@@ -121,7 +124,7 @@ function ask(app: ReturnType<typeof appFor>, options: Ask = {}) {
       "X-Trace-Id": chat,
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify({ messages, tools, ...(model ? { workspace_options: { model } } : {}) }),
+    body: JSON.stringify({ messages, tools, ...(model || extra ? { workspace_options: { ...extra, ...(model ? { model } : {}) } } : {}) }),
   });
 }
 
@@ -276,6 +279,38 @@ describe("a user's query", () => {
   });
 });
 
+describe("personal OpenAI billing", () => {
+  it("stops a continuation when its payer changed", async () => {
+    const stub = workspaceStub();
+    const access = { allowed: true, deniedModel: null, deniedTools: [], disabledCapabilities: [] };
+    stub.setAuthorization({ ok: true, value: { ...access, personalOpenAiKey: "test-key" } });
+    const app = appFor(stub, { AGENT_MODELS: "openai:mock" });
+    currentModel = makeMockLlm(llmCallsTool("Agent_Tools_query_documents", { query: "revenue" }));
+    await readSse(await ask(app, { model: "openai:mock" }));
+    stub.setAuthorization({ ok: true, value: access });
+    const followup = await ask(app, { model: "openai:mock", messages: [{ role: "human", content: "hello" }, toolResult] });
+    expect(chatText(await readSse(followup))).toContain("payment source changed");
+    expect(stub.counted).toHaveLength(0);
+    expect(stub.tokens).toHaveLength(0);
+  });
+
+  it("charges only Workspace-funded models and reports the source on the response", async () => {
+    const stub = workspaceStub();
+    stub.setAuthorization({ ok: true, value: { allowed: true, deniedModel: null, deniedTools: [], disabledCapabilities: [], personalOpenAiKey: "test-key" } });
+    const app = appFor(stub, { AGENT_MODELS: "openai:mock" });
+    const personal = await ask(app, { model: "openai:mock" });
+    expect(personal.headers.get("X-Copilot-Billing")).toBe("personal-openai");
+    expect(chatText(await readSse(personal))).toBe("ok from mock");
+    expect(stub.counted).toHaveLength(0);
+    expect(stub.tokens).toHaveLength(0);
+    const shared = await ask(app);
+    expect(shared.headers.get("X-Copilot-Billing")).toBe("workspace");
+    await readSse(shared);
+    expect(stub.counted).toHaveLength(1);
+    expect(stub.tokens).toHaveLength(1);
+  });
+});
+
 describe("a turn that needs a tool", () => {
   it("is counted once however many requests it takes, and a continuation of a turn that is over is counted again", async () => {
     const stub = workspaceStub();
@@ -366,6 +401,47 @@ describe("what an administrator switched off for a user: the web", () => {
     expect(modelKnowsTool(spy.calls[0], "web_search")).toBe(false);
     expect(modelKnowsTool(spy.calls[0], "fetch_webpage")).toBe(true);
     expect(JSON.stringify(spy.calls[0])).toContain("switched off searching the web for this user");
+  });
+
+  it("takes search away when the user switched Web Search off in the chat, and keeps it when on", async () => {
+    const spy = makeSpyMockLlm(llmEmitsText("ok"));
+    currentModel = spy.model;
+    await readSse(await ask(appFor(workspaceStub()), { tools: [webSearch, fetchWebpage], options: { "workspace-web-search": false } }));
+    expect(modelKnowsTool(spy.calls[0], "web_search")).toBe(false);
+    expect(modelKnowsTool(spy.calls[0], "fetch_webpage")).toBe(true);
+    expect(JSON.stringify(spy.calls[0])).toContain("WEB SEARCH IS OFF");
+
+    const on = makeSpyMockLlm(llmEmitsText("ok"));
+    currentModel = on.model;
+    await readSse(await ask(appFor(workspaceStub()), { tools: [webSearch, fetchWebpage], options: { "workspace-web-search": true } }));
+    expect(modelKnowsTool(on.calls[0], "web_search")).toBe(true);
+    expect(JSON.stringify(on.calls[0])).not.toContain("WEB SEARCH IS OFF");
+  });
+
+  it("takes search away for the rest of the answer once it failed, and gives it back for the next question", async () => {
+    const blocked = {
+      role: "tool",
+      function: "execute_agent_tool",
+      input_arguments: { tool_name: "Agent Tools_web_search", server_id: "agent-tools", parameters: { query: "FINOS news" } },
+      data: [{ items: [{ content: JSON.stringify({ $agent_kind: "error", error: { code: "WEB_SEARCH_BLOCKED", message: "blocked", retryable: false } }) }] }],
+    };
+    const failedTurn = [{ role: "human", content: "news?" }, blocked];
+
+    const spy = makeSpyMockLlm(llmEmitsText("search is unavailable"));
+    currentModel = spy.model;
+    await readSse(await ask(appFor(workspaceStub()), { messages: failedTurn, tools: [webSearch, fetchWebpage] }));
+    expect(modelKnowsTool(spy.calls[0], "web_search")).toBe(false);
+    expect(modelKnowsTool(spy.calls[0], "fetch_webpage")).toBe(true);
+    expect(JSON.stringify(spy.calls[0])).toContain("WEB SEARCH FAILED");
+
+    const next = makeSpyMockLlm(llmEmitsText("ok"));
+    currentModel = next.model;
+    await readSse(await ask(appFor(workspaceStub()), {
+      messages: [...failedTurn, { role: "ai", content: "search is unavailable" }, { role: "human", content: "try now" }],
+      tools: [webSearch, fetchWebpage],
+    }));
+    expect(modelKnowsTool(next.calls[0], "web_search")).toBe(true);
+    expect(JSON.stringify(next.calls[0])).not.toContain("WEB SEARCH FAILED");
   });
 
   it("takes both away and tells it so when both are switched off", async () => {
@@ -690,5 +766,30 @@ describe("a client that goes away", () => {
     await reader.cancel();
     for (let i = 0; i < 50 && !sawAbort; i++) await new Promise((r) => setTimeout(r, 20));
     expect(sawAbort).toBe(true);
+  });
+});
+
+describe("the agent's own MCP server", () => {
+  const agentMcp: AgentMcp = { url: TOOL_URL, call: async () => ({ content: "[]", reached: true }) };
+
+  it("is asked about under the address the agent calls, however the web app wrote it", async () => {
+    const stub = workspaceStub();
+    const respelled = { ...queryDocuments, url: "HTTP://Agent-MCP:8787/mcp/" };
+    const other = { ...queryDocuments, name: "Other_query_documents", server_id: "other", url: "https://mcp.example.com/mcp" };
+    const res = await ask(appFor(stub, {}, agentMcp), { tools: [respelled, other] });
+    expect(res.status).toBe(200);
+    await readSse(res);
+    expect(stub.authorized[0].request.tools).toEqual([
+      { url: TOOL_URL, toolName: "query_documents" },
+      { url: "https://mcp.example.com/mcp", toolName: "query_documents" },
+    ]);
+  });
+
+  it("is left to the web app when the agent is not configured with it", async () => {
+    const stub = workspaceStub();
+    const respelled = { ...queryDocuments, url: "HTTP://Agent-MCP:8787/mcp/" };
+    const res = await ask(appFor(stub), { tools: [respelled] });
+    await readSse(res);
+    expect(stub.authorized[0].request.tools).toEqual([{ url: "HTTP://Agent-MCP:8787/mcp/", toolName: "query_documents" }]);
   });
 });

@@ -1,8 +1,8 @@
 import type { ModelMessage } from "ai";
 import type { CopilotArtifact, SSEEvent, ToolMessage } from "../protocol/types.ts";
 import { messageArtifact } from "../protocol/events.ts";
-import { analyzeTable, type TableInfo } from "../sql/loader.ts";
-import { rememberRows } from "../agent/row-cache.ts";
+import { analyzeTable, sanitizeName, sqlSizeLimit, type TableInfo } from "../sql/loader.ts";
+import { forgetRows, rememberRows } from "../agent/row-cache.ts";
 import { getLogger } from "../lib/logger.ts";
 import { clipForModel, MAX_TOOL_RESULT_CHARS } from "../agent/clip.ts";
 
@@ -30,7 +30,7 @@ type AgentTypedItem =
   | { $agent_kind: "artifact"; artifact: CopilotArtifact }
   | { $agent_kind: "citation"; citation: WebCitationData | DocumentCitationData }
   | { $agent_kind: "sqlite_table"; name: string; rows: Record<string, unknown>[] }
-  | { $agent_kind: "error"; error: { code: string; message: string; retryable?: boolean } }
+  | { $agent_kind: "error"; error: { code: string; message: string; retryable?: boolean; documentId?: string } }
   | { $agent_kind: "model_context"; summary: string };
 
 const KIND_NAMES: Record<AgentTypedItem["$agent_kind"], true> = {
@@ -102,6 +102,7 @@ export interface McpResultSummary {
   textChars: number;
   outputPreview: string;
   outputRows?: Record<string, unknown>[];
+  outputRowTotal?: number;
   artifactCount: number;
   citationCount: number;
   tableCount: number;
@@ -110,7 +111,8 @@ export interface McpResultSummary {
 }
 
 interface Counters {
-  textParts: string[];
+  addText: (part: string) => void;
+  changedTables: Set<string>;
   modelContext: string | null;
   artifactCount: number;
   citationCount: number;
@@ -120,6 +122,8 @@ interface Counters {
 
 const MAX_OUTPUT_ARTIFACT_ROWS = 100;
 const MAX_OUTPUT_ARTIFACT_STRING = 2_000;
+const MAX_OUTPUT_ARTIFACT_COLUMNS = 64;
+const MAX_OUTPUT_ARTIFACT_CHARS = 256_000;
 const OUTPUT_ARRAY_KEYS = ["results", "data", "items", "rows"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -135,8 +139,10 @@ function compactOutputValue(value: unknown, depth = 0): unknown {
   if (typeof value !== "object" || value === null) return value;
   if (Array.isArray(value)) return `[${value.length} items]`;
   if (depth > 1) return "[object]";
+  const entries = Object.entries(value);
+  if (entries.length > MAX_OUTPUT_ARTIFACT_COLUMNS) return `[object with ${entries.length} properties]`;
   return Object.fromEntries(
-    Object.entries(value).map(([key, nested]) => [key, compactOutputValue(nested, depth + 1)]),
+    entries.map(([key, nested]) => [key, compactOutputValue(nested, depth + 1)]),
   );
 }
 
@@ -160,25 +166,33 @@ function scalarMetadata(record: Record<string, unknown>): Record<string, unknown
 function rowsFromArray(
   values: unknown[],
   metadata: Record<string, unknown> = {},
-): Record<string, unknown>[] | undefined {
-  const rows = values.slice(0, MAX_OUTPUT_ARTIFACT_ROWS).map((value) => ({
-    ...metadata,
-    ...rowFromValue(value),
-  }));
-  return rows.length > 0 ? rows : undefined;
+): Pick<McpResultSummary, "outputRows" | "outputRowTotal"> {
+  const rows: Record<string, unknown>[] = [];
+  const columns = new Set(Object.keys(metadata));
+  let remaining = MAX_OUTPUT_ARTIFACT_CHARS;
+  for (const value of values.slice(0, MAX_OUTPUT_ARTIFACT_ROWS)) {
+    for (const key of isRecord(value) ? Object.keys(value) : ["value"]) {
+      columns.add(key);
+      if (columns.size > MAX_OUTPUT_ARTIFACT_COLUMNS) break;
+    }
+    if (columns.size > MAX_OUTPUT_ARTIFACT_COLUMNS) break;
+    const row = { ...metadata, ...rowFromValue(value) };
+    remaining -= JSON.stringify(row).length;
+    if (remaining < 0) break;
+    rows.push(row);
+  }
+  return rows.length ? { outputRows: rows, outputRowTotal: values.length } : {};
 }
 
-function outputRowsFromJson(value: unknown): Record<string, unknown>[] | undefined {
+function outputRowsFromJson(value: unknown): Pick<McpResultSummary, "outputRows" | "outputRowTotal"> {
   if (Array.isArray(value)) return rowsFromArray(value);
   if (isRecord(value)) {
-    const metadata = scalarMetadata(value);
     for (const key of OUTPUT_ARRAY_KEYS) {
       const nested = value[key];
-      if (Array.isArray(nested)) return rowsFromArray(nested, metadata);
+      if (Array.isArray(nested)) return rowsFromArray(nested, scalarMetadata(value));
     }
-    return [rowFromValue(value)];
   }
-  return [{ value: compactOutputValue(value) }];
+  return rowsFromArray([value]);
 }
 
 function isEmptyArtifactContent(artifact: CopilotArtifact): boolean {
@@ -201,7 +215,7 @@ function dispatchTyped(typed: AgentTypedItem, ctx: McpResultContext, c: Counters
       if (isEmptyArtifactContent(typed.artifact)) return;
       ctx.artifactQueue.push(messageArtifact(typed.artifact));
       c.artifactCount++;
-      c.textParts.push(artifactAckText(typed.artifact));
+      c.addText(artifactAckText(typed.artifact));
       return;
     }
 
@@ -224,28 +238,36 @@ function dispatchTyped(typed: AgentTypedItem, ctx: McpResultContext, c: Counters
     }
 
     case "sqlite_table": {
-      if (typed.rows.length > 0) {
-        const table = analyzeTable(typed.name, typed.rows);
-        ctx.tables.push(table);
-        ctx.pendingTables.set(table.tableName, typed.rows);
-        rememberRows(ctx.conversationId, table.tableName, typed.rows);
-        c.tableCount++;
-        const colLines = table.columns
-          .map((col) => `  - "${col.name}" (${col.type})`)
-          .join("\n");
-        c.textParts.push(
-          `[${table.rowCount} rows available as table "${table.tableName}"]\n` +
-          `Columns:\n${colLines}\n` +
-          `Query via execute_sql.`,
-        );
+      const tableName = sanitizeName(typed.name) || "data";
+      const existing = ctx.tables.findIndex((table) => table.tableName === tableName);
+      if (existing !== -1) ctx.tables.splice(existing, 1);
+      c.changedTables.add(tableName);
+      if (typed.rows.length === 0) {
+        ctx.pendingTables.delete(tableName);
+        c.addText(`[Table "${tableName}" returned 0 rows. No rows are loaded for this table.]`);
+        return;
       }
+      ctx.pendingTables.set(tableName, typed.rows);
+      const limit = sqlSizeLimit(tableName, typed.rows.length);
+      if (limit) {
+        c.addText(limit);
+        return;
+      }
+      const table = analyzeTable(typed.name, typed.rows);
+      ctx.tables.push(table);
+      c.tableCount++;
+      const colLines = table.columns.map((col) => `  - "${col.name}" (${col.type})`).join("\n");
+      c.addText(
+        `[${table.rowCount} rows available as table "${tableName}"]\n` +
+        `Columns:\n${clipForModel(colLines, 2_000)}\nQuery via execute_sql.`,
+      );
       return;
     }
 
     case "error": {
       const retryable = typed.error.retryable ?? false;
       c.errorCount++;
-      c.textParts.push(
+      c.addText(
         `[ERROR ${typed.error.code}${retryable ? " retryable" : ""}] ${typed.error.message}`,
       );
       return;
@@ -258,40 +280,131 @@ function dispatchTyped(typed: AgentTypedItem, ctx: McpResultContext, c: Counters
   }
 }
 
-function processPayload(text: string, ctx: McpResultContext, c: Counters): void {
-  const parsed = tryParseJson(text);
-
-  if (Array.isArray(parsed)) {
-    for (const sub of parsed) {
-      if (typeof sub === "string") {
-        processPayload(sub, ctx, c);
-      } else {
-        const typed = asTypedItem(sub);
-        if (typed) dispatchTyped(typed, ctx, c);
-        else c.textParts.push(JSON.stringify(sub));
+function collectText(limit: number) {
+  let prefix = "";
+  let length = 0;
+  let count = 0;
+  let singleJson: unknown = null;
+  return {
+    add(part: string, parsed: unknown = null) {
+      const separator = count++ ? "\n\n" : "";
+      singleJson = count === 1 ? parsed : null;
+      if (prefix.length < limit) {
+        prefix += separator.slice(0, limit - prefix.length);
+        prefix += part.slice(0, limit - prefix.length);
       }
-    }
-    return;
-  }
-
-  const typed = asTypedItem(parsed);
-  if (typed) {
-    dispatchTyped(typed, ctx, c);
-    return;
-  }
-
-  c.textParts.push(text);
+      length += separator.length + part.length;
+    },
+    result(override: string | null) {
+      return override === null
+        ? { prefix, length, singleJson, present: count > 0 }
+        : { prefix: override.slice(0, limit), length: override.length, singleJson: null, present: true };
+    },
+  };
 }
 
-export function processMcpResult(
+function visitResult(
+  toolMsg: ToolMessage,
+  onText: (text: string, parsed?: unknown) => void,
+  onTyped: (typed: AgentTypedItem) => void,
+): void {
+  function visit(value: unknown, depth: number, raw?: string): void {
+    if (depth > 32) {
+      onText("[Nested MCP content exceeds the depth limit]");
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const sub of value) {
+        if (typeof sub === "string") read(sub, depth + 1);
+        else visit(sub, depth + 1);
+      }
+      return;
+    }
+
+    const typed = asTypedItem(value);
+    if (typed) {
+      onTyped(typed);
+      return;
+    }
+    if (isRecord(value)) {
+      if ((value.type === "image" || value.type === "audio") && typeof value.data === "string") {
+        onText(`[MCP ${value.type} content omitted: ${value.data.length} encoded characters]`);
+        return;
+      }
+      if (value.type === "resource" && isRecord(value.resource) && typeof value.resource.blob === "string") {
+        onText(`[MCP resource content omitted: ${value.resource.blob.length} encoded characters]`);
+        return;
+      }
+      if (value.isError === true && Array.isArray(value.content)) {
+        onTyped({ $agent_kind: "error", error: { code: "MCP_ERROR", message: "Tool returned an error." } });
+        visit(value.content, depth + 1);
+        return;
+      }
+      if (value.type === "text" && typeof value.text === "string") {
+        read(value.text, depth + 1);
+        return;
+      }
+    }
+    onText(raw ?? JSON.stringify(value), value);
+  }
+
+  function read(text: string, depth: number): void {
+    visit(tryParseJson(text.trimStart()), depth, text);
+  }
+
+  for (const entry of toolMsg.data ?? []) {
+    for (const item of entry.items ?? []) {
+      const text = readItemText(item);
+      if (text !== null) {
+        if (text) read(text, 0);
+      } else if (isRecord(item) && typeof item.type === "string") {
+        visit(item, 0);
+      }
+    }
+  }
+}
+
+export function documentSearchOutcome(message: ToolMessage): { indexed: Set<string>; failed: Set<string> } {
+  const indexed = new Set<string>();
+  const failed = new Set<string>();
+  let callFailed = false;
+  visitResult(message, () => {}, (item) => {
+    if (item.$agent_kind === "citation" && item.citation?.type === "document" && typeof item.citation.id === "string") {
+      indexed.add(item.citation.id);
+    }
+    if (item.$agent_kind === "error" && item.error) {
+      if (typeof item.error.documentId === "string") failed.add(item.error.documentId);
+      else callFailed = true;
+    }
+  });
+  if (callFailed) {
+    const params = message.input_arguments?.parameters;
+    if (isRecord(params)) {
+      if (Array.isArray(params.doc_ids)) {
+        for (const id of params.doc_ids) if (typeof id === "string") failed.add(id);
+      }
+      if (Array.isArray(params["x-agent-documents"])) {
+        for (const doc of params["x-agent-documents"]) if (isRecord(doc) && typeof doc.id === "string") failed.add(doc.id);
+      }
+    }
+    if (!failed.size && Array.isArray(message.extra_state?.documents_shipped)) {
+      for (const id of message.extra_state.documents_shipped) if (typeof id === "string") failed.add(id);
+    }
+  }
+  return { indexed, failed };
+}
+
+export async function processMcpResult(
   toolMsg: ToolMessage,
   ctx: McpResultContext,
-): McpResultSummary {
+): Promise<McpResultSummary> {
   const toolName = (toolMsg.input_arguments?.tool_name as string) ?? "unknown";
   const serverId = (toolMsg.input_arguments?.server_id as string) ?? "unknown";
 
+  const collected = collectText(MAX_TOOL_RESULT_CHARS);
   const counters: Counters = {
-    textParts: [],
+    addText: collected.add,
+    changedTables: new Set(),
     modelContext: null,
     artifactCount: 0,
     citationCount: 0,
@@ -299,32 +412,30 @@ export function processMcpResult(
     errorCount: 0,
   };
 
-  for (const entry of toolMsg.data ?? []) {
-    for (const rawItem of entry.items ?? []) {
-      const text = readItemText(rawItem);
-      if (text === null || text === "") continue;
-      processPayload(text, ctx, counters);
-    }
+  visitResult(toolMsg, collected.add, (typed) => dispatchTyped(typed, ctx, counters));
+  for (const tableName of counters.changedTables) {
+    const rows = ctx.pendingTables.get(tableName);
+    if (rows) await rememberRows(ctx.conversationId, tableName, rows);
+    else await forgetRows(ctx.conversationId, tableName);
   }
 
-  const { textParts, modelContext, artifactCount, citationCount, tableCount, errorCount } = counters;
-
-  const llmContent = modelContext ?? (textParts.length > 0 ? textParts.join("\n\n") : null);
-  const parsedOutput = llmContent === null ? null : tryParseJson(llmContent);
-  const outputRows = parsedOutput === null ? undefined : outputRowsFromJson(parsedOutput);
-  if (llmContent !== null) {
+  const { modelContext, artifactCount, citationCount, tableCount, errorCount } = counters;
+  const content = collected.result(modelContext);
+  const parsedOutput = content.singleJson ?? tryParseJson(modelContext ?? content.prefix);
+  const output = parsedOutput === null ? {} : outputRowsFromJson(parsedOutput);
+  if (content.present) {
+    const omitted = content.length - content.prefix.length;
+    const note = omitted ? `\n[… ${omitted} more characters are not shown; ask for less, or for a part of it]` : "";
     ctx.messages.push({
-      role: "user" as const,
-      content: `MCP tool result from ${toolName}:\n\n${clipForModel(llmContent, MAX_TOOL_RESULT_CHARS, "ask for less, or for a part of it")}`,
+      role: "user",
+      content: `MCP tool result from ${toolName}:\n\n${content.prefix}${note}`,
     });
   }
 
-  const summary: McpResultSummary = {
+  const metadata = {
     toolName,
     serverId,
-    textChars: (llmContent ?? "").length,
-    outputPreview: (llmContent ?? "").slice(0, HISTORY_RENDER_MAX_CHARS),
-    ...(outputRows ? { outputRows } : {}),
+    textChars: content.length,
     artifactCount,
     citationCount,
     tableCount,
@@ -332,30 +443,50 @@ export function processMcpResult(
     hasModelContext: modelContext !== null,
   };
 
-  const { outputRows: _outputRows, ...logSummary } = summary;
   logger.info("MCP result processed", {
-    ...logSummary,
-    outputRowCount: outputRows?.length ?? 0,
+    ...metadata,
+    outputRowCount: output.outputRows?.length ?? 0,
   });
-  return summary;
+  return {
+    ...metadata,
+    outputPreview: content.prefix.slice(0, HISTORY_RENDER_MAX_CHARS),
+    ...output,
+  };
 }
 
 export const HISTORY_RENDER_MAX_CHARS = 2_000;
 
+export function toolResultHasError(toolMsg: ToolMessage): boolean {
+  const isError = (value: unknown): boolean =>
+    Array.isArray(value)
+      ? value.some((sub) => isError(typeof sub === "string" ? tryParseJson(sub) : sub))
+      : asTypedItem(value)?.$agent_kind === "error";
+  return (toolMsg.data ?? []).some((entry) =>
+    (entry.items ?? []).some((rawItem) => {
+      const text = readItemText(rawItem);
+      return text !== null && isError(tryParseJson(text));
+    }),
+  );
+}
+
 export function renderToolResultForHistory(toolMsg: ToolMessage): string | null {
-  const parts: string[] = [];
+  const collected = collectText(HISTORY_RENDER_MAX_CHARS);
   let modelContext: string | null = null;
 
   function visitTyped(typed: AgentTypedItem): void {
     switch (typed.$agent_kind) {
       case "artifact":
-        if (!isEmptyArtifactContent(typed.artifact)) parts.push(artifactAckText(typed.artifact));
+        if (!isEmptyArtifactContent(typed.artifact)) collected.add(artifactAckText(typed.artifact));
         return;
-      case "sqlite_table":
-        if (typed.rows.length > 0) parts.push(`[${typed.rows.length} rows loaded as table "${typed.name}"]`);
+      case "sqlite_table": {
+        const name = sanitizeName(typed.name) || "data";
+        collected.add(sqlSizeLimit(name, typed.rows.length) ?? (typed.rows.length
+          ? `[${typed.rows.length} rows returned as table "${name}"]`
+          : `[Table "${name}" returned 0 rows.]`));
         return;
+      }
       case "error":
-        parts.push(`[ERROR ${typed.error.code}] ${typed.error.message}`);
+        collected.add(`[ERROR ${typed.error.code}] ${typed.error.message}`);
         return;
       case "model_context":
         modelContext = typed.summary;
@@ -365,36 +496,8 @@ export function renderToolResultForHistory(toolMsg: ToolMessage): string | null 
     }
   }
 
-  function visit(text: string): void {
-    const parsed = tryParseJson(text);
-    if (Array.isArray(parsed)) {
-      for (const sub of parsed) {
-        if (typeof sub === "string") {
-          visit(sub);
-        } else {
-          const typed = asTypedItem(sub);
-          if (typed) visitTyped(typed);
-          else parts.push(JSON.stringify(sub));
-        }
-      }
-      return;
-    }
-    const typed = asTypedItem(parsed);
-    if (typed) visitTyped(typed);
-    else parts.push(text);
-  }
-
-  for (const entry of toolMsg.data ?? []) {
-    for (const rawItem of entry.items ?? []) {
-      const text = readItemText(rawItem);
-      if (text === null || text === "") continue;
-      visit(text);
-    }
-  }
-
-  const content = modelContext ?? (parts.length > 0 ? parts.join("\n\n") : null);
-  if (content === null) return null;
-  return content.length > HISTORY_RENDER_MAX_CHARS
-    ? `${content.slice(0, HISTORY_RENDER_MAX_CHARS)}\n… [truncated]`
-    : content;
+  visitResult(toolMsg, collected.add, visitTyped);
+  const content = collected.result(modelContext);
+  if (!content.present) return null;
+  return content.prefix.length < content.length ? `${content.prefix}\n… [truncated]` : content.prefix;
 }

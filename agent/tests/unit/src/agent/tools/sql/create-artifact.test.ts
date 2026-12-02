@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import { expect } from "expect";
+import { getLogger } from "../../../../../../src/lib/logger.ts";
 import {
   createArtifactDescription,
   createArtifactSchema,
@@ -50,6 +51,14 @@ describe("runCreateArtifact — guards", () => {
     );
     expect(text).toContain("provide one of");
     expect(c.artifactQueue.length).toBe(0);
+  });
+
+  it("gives a complete retry for a missing source when one table is loaded", () => {
+    const c = ctx({ totals: [{ units: 18 }] });
+    const artifact = { type: "table" as const, name: "Totals", description: "Sales totals" };
+    const text = runCreateArtifact({ artifact }, c);
+    expect(text).toContain(JSON.stringify({ from_table_id: "totals", artifact }));
+    expect(c.artifactQueue).toHaveLength(0);
   });
 
   it("rejects multiple source kinds at once", () => {
@@ -132,6 +141,14 @@ describe("runCreateArtifact — guards", () => {
     );
     expect(text).toContain("Created table artifact");
     expect(c.artifactQueue.length).toBe(1);
+  });
+
+  it("labels a SQL table preview limited by row width", () => {
+    const c = ctx({ wide: [{ value: "ok" }, { value: "x".repeat(1_100_000) }, { value: "last" }] });
+    const text = runCreateArtifact({ from_table_id: "wide", artifact: { type: "table", name: "Wide", description: "" } }, c);
+    expect(text).toContain("1 of 3");
+    expect(c.artifactQueue[0].data.content).toContain("1 of 3");
+    expect(c.artifactQueue[0].data.content).not.toContain("last");
   });
 
   it("errors with a helpful message when from_table_id is unknown", () => {
@@ -342,15 +359,50 @@ describe("runCreateArtifact — table happy path", () => {
     expect(cells(artifact.content, "td")).toEqual(["NVDA", "100", "AAPL", "200"]);
   });
 
-  it("truncates rows over 500", () => {
-    const big = Array.from({ length: 600 }, (_, i) => ({ id: i }));
+  const big = Array.from({ length: 600 }, (_, id) => ({ id }));
+  for (const [source, total] of [
+    [{ data: big }, 600],
+    [{ from_table_id: "big" }, 600],
+    [{ sql: "SELECT id FROM big WHERE id < 550" }, 550],
+  ] as const) {
+    it(`labels the first 500 rows from ${Object.keys(source)[0]} in the answer and table`, () => {
+      const c = ctx({ big });
+      const text = runCreateArtifact(
+        { ...source, artifact: { type: "table", name: "Big", description: "" } },
+        c,
+      );
+      const artifact = lastArtifactPayload(c.artifactQueue) as { content: string };
+      expect(cells(artifact.content, "td")).toHaveLength(500);
+      expect(artifact.content).toContain(`<caption>Preview showing the first 500 of ${total} rows.</caption>`);
+      expect(text).toContain(`500 of ${total} rows`);
+      expect(text).toContain("preview");
+    });
+  }
+
+  it("renders all 500 rows at the limit", () => {
     const c = ctx();
-    runCreateArtifact(
-      { data: big, artifact: { type: "table", name: "Big", description: "" } },
-      c,
+    const text = runCreateArtifact(
+      { data: big.slice(0, 500), artifact: { type: "table", name: "Full", description: "" } }, c,
     );
     const artifact = lastArtifactPayload(c.artifactQueue) as { content: string };
-    expect(cells(artifact.content, "td").length).toBe(500);
+    expect(cells(artifact.content, "td")).toHaveLength(500);
+    expect(artifact.content).not.toContain("<caption>");
+    expect(text).toContain('Created table artifact "Full" from 500 rows.');
+  });
+
+  it("keeps row values, SQL and the artifact title out of INFO logs", (t) => {
+    const log = t.mock.method(getLogger(["app", "tools", "sql", "create_artifact"]), "info", () => {});
+    const c = ctx({ prices });
+    runCreateArtifact(
+      {
+        sql: "SELECT symbol, 'private-literal' AS private_column FROM prices",
+        artifact: { type: "table", name: "Private title", description: "" },
+      },
+      c,
+    );
+    const messages = log.mock.calls.map((call) => call.arguments);
+    expect(messages).toContainEqual(["create_artifact exit", expect.objectContaining({ shownRows: 2, totalRows: 2 })]);
+    expect(JSON.stringify(messages)).not.toMatch(/NVDA|private-literal|private_column|Private title|SELECT/);
   });
 
   it("renders a table from from_table_id without running any SQL", () => {

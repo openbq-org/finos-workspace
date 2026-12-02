@@ -30,6 +30,9 @@ from fastapi.responses import (
 from loguru import logger
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import RowMapping, and_, delete, insert, select, update
+from sqlalchemy.dialects.mysql import insert as mysql_insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -44,6 +47,7 @@ from api import (
     provider_tokens,
     schemas,
     sign_in_providers,
+    signup,
     source_proxy,
 )
 from api.body_limit import AGENT_BODY_BYTES
@@ -200,6 +204,7 @@ async def _start_session(  # noqa: PLR0913, PLR0917
     source: str,
     remember: bool,
 ) -> tuple[str, timedelta]:
+    await app_helpers.check_entity_enabled(db, user_uuid)
     lifetime = helpers.get_app_session_expiration(remember)
     await auth_helpers.delete_user_app_sessions(db, user_uuid, ["app", "oauth-app"])
 
@@ -324,7 +329,9 @@ async def finish_sign_in(  # noqa: PLR0914
     )
 
     if access.user_type == models.ADMIN_TYPE and db_user.entity_uuid is not None:
-        entity_query = select(models.ApiSource).where(models.ApiSource.entity_uuid == db_user.entity_uuid)
+        entity_query = select(models.ApiSource).where(
+            models.ApiSource.entity_uuid == db_user.entity_uuid, models.ApiSource.enabled.is_(True)
+        )
         entity_backends = (await db.execute(entity_query)).scalars().all()
         if entity_backends and isinstance(curr_user.ApiSource, list):
             curr_user.ApiSource.extend(entity_backends)
@@ -352,6 +359,7 @@ async def finish_sign_in(  # noqa: PLR0914
         "entity_theme_settings": entity_theme_settings,
         "show_changelog": show_changelog,
         "copilot_chats": chats,
+        "copilot_access": await app_helpers.get_user_copilot_access(db, db_user.uuid),
         "questions_history": questions_history,
         "dash_sync": dashboards_complete,
         "user_apps": user_apps_complete,
@@ -476,6 +484,82 @@ async def post_reset_password(
             detail="This link has expired or was used already. Ask your admin for a new one.",
         )
     await db.execute(delete(models.Session).where(models.Session.user_uuid == user_uuid))
+    await db.commit()
+    return SuccessReturn.success_instance()
+
+
+def _require_signup() -> None:
+    if not settings.SIGNUP_ENABLED:
+        raise HTTPException(404, detail="Not Found")
+    if settings.DISABLE_REGISTRATION:
+        raise HTTPException(403, detail="Registration is disabled")
+    if settings.DEFAULT_USER_MAPPING is None:
+        raise HTTPException(503, detail="Signup is not configured")
+
+
+@router.post(
+    "/signup",
+    response_model=SuccessReturn,
+    status_code=202,
+    summary="Ask for an account with an email address",
+    description=(
+        "Emails a single-use link to the address, through the mailer that SIGNUP_MAILER names. The link opens a page "
+        "where the person chooses a password, and only then does the account exist. It answers 202 the same way "
+        "whether or not an account with the address exists, and sends nothing for an address that has one or that "
+        "has had three links in the last hour. Answers 404 unless SIGNUP_ENABLED is true, 403 when registration is "
+        "disabled, 503 when the mailer or the default permissions mapping is not configured, and 400 without the "
+        "header `X-Workspace-Client: web`."
+    ),
+)
+@limiter.limit(LIMIT_FEW)
+async def post_signup(
+    request: Request,
+    body: schemas.SignupRequest,
+    db: AsyncSession = Depends(aget_write_db),
+):
+    auth_helpers.check_browser_sign_in(request)
+    _require_signup()
+    if not signup.get_mailer().configured:
+        raise HTTPException(503, detail="Signup is not configured")
+    if not await crud.check_new_user(db, body.email) and await signup.allow_mail(body.email):
+        token = await signup.issue_signup(body.email, body.first_name, body.last_name)
+        link = f"{settings.APPURL.rstrip('/')}/signup/confirm#{token}"
+        await signup.send_confirmation(body.email, link)
+    return SuccessReturn.success_instance()
+
+
+@router.post(
+    "/signup/confirm",
+    response_model=SuccessReturn,
+    summary="Create the account with the signup link",
+    description=(
+        "Uses the token of a signup link, which works once, to create the account with the chosen password. Answers "
+        "400 when the link has expired or was used already, 404 unless SIGNUP_ENABLED is true, and 400 without the "
+        "header `X-Workspace-Client: web`. The person signs in afterwards."
+    ),
+)
+@limiter.limit(LIMIT_FEW)
+async def post_signup_confirm(
+    request: Request,
+    body: schemas.PasswordReset,
+    db: AsyncSession = Depends(aget_write_db),
+):
+    auth_helpers.check_browser_sign_in(request)
+    _require_signup()
+    if (pending := await signup.take_signup(body.token)) is None:
+        raise HTTPException(400, detail="This link has expired or was used already. Sign up again.")
+    user_create = schemas.UserCreateAppAdmin(
+        email=pending["email"],
+        first_name=pending["first_name"],
+        last_name=pending["last_name"],
+        permissions_uuid=settings.DEFAULT_USER_MAPPING,
+    )
+    invite_uuid = await register_app_user(db, user_create, schemas.RegisterAppUser(), from_oauth=True)
+    if not invite_uuid or not (user_uuid := await process_create_user(invite_uuid, user_create.email, db)):
+        raise HTTPException(status_code=400, detail="Failed to create user")
+    await db.execute(
+        update(User).where(User.uuid == user_uuid).values(password=body.new_password, temporary_password=False)
+    )
     await db.commit()
     return SuccessReturn.success_instance()
 
@@ -904,60 +988,37 @@ async def put_usage(
     db: Annotated[AsyncSession, Depends(aget_write_db)],
     user=Depends(auth_helpers.GetCurrentUser(["uuid"], app_session=True, agent=True)),
 ):
-    limits = await schemas.UsageGet.check_cache(db, user)
-    row = (
-        await db.execute(
-            select(
-                models.UserUsage.number_copilot_calls_day_count,
-                models.UserUsage.number_copilot_tokens_day_count,
-            ).where(models.UserUsage.user_uuid == user.uuid)
-        )
-    ).first()
-    calls, tokens = (row[0] or 0, row[1] or 0) if row else (0, 0)
-    if usage.reset_copilot_count:
-        calls, tokens = 0, 0
-
-    add_count = usage.add_copilot_count
-    new_calls = max(0, calls + add_count - usage.subtract_copilot_count)
-
-    if add_count:
-        if limits.copilot_calls_limit is not None and new_calls > limits.copilot_calls_limit:
-            return schemas.UsageLimitError.limit_error(
-                limits.model_copy(update={"number_copilot_calls_day_count": calls})
-            )
-        if limits.copilot_tokens_limit is not None and tokens >= limits.copilot_tokens_limit:
-            return schemas.UsageLimitError.limit_error(
-                limits.model_copy(update={"number_copilot_tokens_day_count": tokens}),
-                tokens=True,
-            )
-
-    if row is None:
-        query = insert(models.UserUsage).values(
-            user_uuid=user.uuid,
-            number_copilot_calls_day_count=new_calls,
-            number_copilot_tokens_day_count=usage.add_copilot_tokens,
-        )
-    elif usage.reset_copilot_count:
-        query = (
-            update(models.UserUsage)
-            .where(models.UserUsage.user_uuid == user.uuid)
-            .values(
-                number_copilot_calls_day_count=new_calls,
-                number_copilot_tokens_day_count=usage.add_copilot_tokens,
-            )
-        )
+    dialect = db.get_bind().dialect.name
+    if dialect == "mysql":
+        create = mysql_insert(models.UserUsage).values(user_uuid=user.uuid).on_duplicate_key_update(user_uuid=user.uuid)
     else:
-        query = (
-            update(models.UserUsage)
-            .where(models.UserUsage.user_uuid == user.uuid)
-            .values(
-                number_copilot_calls_day_count=new_calls,
-                number_copilot_tokens_day_count=models.UserUsage.number_copilot_tokens_day_count
-                + usage.add_copilot_tokens,
+        create = (sqlite_insert if dialect == "sqlite" else pg_insert)(models.UserUsage).values(user_uuid=user.uuid)
+        create = create.on_conflict_do_nothing(index_elements=["user_uuid"])
+    await db.execute(create)
+    row = (
+        await db.scalars(select(models.UserUsage).where(models.UserUsage.user_uuid == user.uuid).with_for_update())
+    ).one()
+    calls = 0 if usage.reset_copilot_count else row.number_copilot_calls_day_count
+    tokens = 0 if usage.reset_copilot_count else row.number_copilot_tokens_day_count
+    add_count = usage.add_copilot_count or 0
+    new_calls = max(0, calls + add_count - (usage.subtract_copilot_count or 0))
+    if add_count:
+        limits = await app_helpers.get_user_limits(db, user.uuid)
+        calls_over = limits.copilot_calls_day is not None and new_calls > limits.copilot_calls_day
+        tokens_over = limits.copilot_tokens_day is not None and tokens >= limits.copilot_tokens_day
+        if calls_over or tokens_over:
+            current = schemas.UsageGet(
+                number_copilot_calls_day_count=calls,
+                number_copilot_tokens_day_count=tokens,
+                total_file_upload_size_gb_count=row.total_file_upload_size_gb_count,
+                copilot_calls_limit=limits.copilot_calls_day,
+                copilot_tokens_limit=limits.copilot_tokens_day,
+                file_upload_size_limit=limits.upload_size_gb,
             )
-        )
-
-    await db.execute(query)
+            await db.rollback()
+            return schemas.UsageLimitError.limit_error(current, tokens=not calls_over)
+    row.number_copilot_calls_day_count = new_calls
+    row.number_copilot_tokens_day_count = tokens + (usage.add_copilot_tokens or 0)
     await db.commit()
     return await helpers.get_user_usage(user)
 

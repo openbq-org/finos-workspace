@@ -2,12 +2,14 @@ import { describe, it, beforeEach } from "node:test";
 import { expect } from "expect";
 import {
   MAX_CACHED_TABLE_ROWS,
+  cacheWidgetItemsFromReboot,
   forgetRows,
   getCachedRows,
   getKeptWidgetData,
   keepChatDataIn,
   keepWidgetData,
   rememberRows,
+  widgetCacheKey,
 } from "../../../../src/agent/row-cache.ts";
 import { createLocalStore, createStore, type Store } from "../../../../src/lib/store.ts";
 import type { WidgetItem } from "../../../../src/widgets/parse.ts";
@@ -62,6 +64,16 @@ describe("rememberRows", () => {
     expect([...(await getCachedRows("c1")).keys()].sort()).toEqual(["t1", "t2"]);
   });
 
+  it("preserves independent tables saved and removed concurrently in one chat", async () => {
+    await rememberRows("c", "old", [{ key: 0 }]);
+    await Promise.all([
+      rememberRows("c", "one", [{ key: 1 }]),
+      forgetRows("c", "old"),
+      rememberRows("c", "two", [{ key: 2 }]),
+    ]);
+    expect([...(await getCachedRows("c")).keys()].sort()).toEqual(["one", "two"]);
+  });
+
   it("no-ops on missing conversationId", async () => {
     await rememberRows("", "t1", [{ a: 1 }]);
     expect((await getCachedRows("")).size).toBe(0);
@@ -74,6 +86,7 @@ describe("rememberRows", () => {
 
   it("does not keep a table that is too big to be worth keeping, and keeps the others of the chat", async () => {
     await rememberRows("chat-big", "small", [{ a: 1 }]);
+    await rememberRows("chat-big", "huge", [{ i: 42 }]);
     await rememberRows("chat-big", "huge", Array.from({ length: MAX_CACHED_TABLE_ROWS + 1 }, (_, i) => ({ i })));
     const rows = await getCachedRows("chat-big");
     expect(rows.has("huge")).toBe(false);
@@ -95,6 +108,18 @@ describe("forgetRows", () => {
 
 describe("a chat's data is kept in the store and nowhere else", () => {
   const item: WidgetItem = { name: "Prices", uuid: "w-1", content: '[{"close":1}]' };
+
+  it("retains every table and note of a multipart widget result for cache replay", async () => {
+    const data = ['[{"balance":10}]', "Values are in USD.", '[{"change":2}]'];
+    await cacheWidgetItemsFromReboot({
+      role: "tool", function: "get_widget_data", input_arguments: { data_sources: [{ widget_uuid: "w" }] },
+      data: [{ items: data.map((content) => ({ content })) }],
+    }, [], "c");
+    const parts = await getKeptWidgetData("c", widgetCacheKey("w"));
+    expect(parts?.map(({ name, content }) => [name, content])).toEqual([
+      ["widget_0 (table 1)", data[0]], ["widget_0 (table 2)", data[2]], ["widget_0", data[1]],
+    ]);
+  });
 
   it("keeps a table of any size in the store, and nothing of it in this process", async () => {
     const rows = Array.from({ length: 30_000 }, (_, i) => ({ id: i, name: `row ${i} of a table larger than a megabyte` }));

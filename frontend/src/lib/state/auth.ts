@@ -9,6 +9,7 @@ import { useAccessStore } from "~/lib/state/access";
 import { clearAgentToken } from "~/lib/state/agentToken";
 import type { Selector } from "~/lib/state/app";
 import { useBackendConnectorStore } from "~/lib/state/backendConnector";
+import { clearAllChatStreaming } from "~/lib/state/chatStreaming";
 import { useCopilotAccessStore } from "~/lib/state/copilotAccess";
 import { useMcpToolsStore } from "~/lib/state/mcpTools";
 import { clearUserEmail, setUserEmail } from "~/lib/state/userEmail";
@@ -38,7 +39,8 @@ interface Name {
 type SignedInProfile = Pick<
   LoginResponse | SessionResponse,
   "uuid" | "email" | "entity_name" | "role" | "user"
-> & { show_changelog?: boolean };
+> &
+  Partial<Pick<LoginResponse, "show_changelog" | "copilot_access">>;
 
 export interface AuthState {
   lastVisitedPage: string;
@@ -85,6 +87,7 @@ async function signOut(signedIn: boolean) {
       return;
     }
   }
+  clearAllChatStreaming();
   clearAgentToken();
   clearUserEmail();
   useMcpToolsStore.getState().clearAllStorage();
@@ -106,10 +109,12 @@ export const useAuthStore = createWithEqualityFn<AuthState>()(
     updateShowChangelog: (value) => set({ showChangelog: value }),
     name: { first: "", last: "" },
     login: (data) => {
+      if (get().user && get().user?.uuid !== data.uuid) clearAllChatStreaming();
       const { lastVisitedPage = "/app", ...displaySettings } =
         data.user.display_settings ?? {};
       data.user.display_settings = displaySettings;
 
+      useCopilotAccessStore.getState().setAccess(data.copilot_access);
       setUserEmail(data.email);
       set({
         user: {

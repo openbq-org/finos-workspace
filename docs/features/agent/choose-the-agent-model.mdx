@@ -34,7 +34,13 @@ Choose models that call tools well, because the Agent works through tools. A mod
 
 ## Decide who may use which model
 
-The Agent works for a person only with the models that one of their roles grants, so a model that you list in `AGENT_MODELS` is not available to anyone until a role grants it. A new organization has a role that grants all models of the default agent, as [Choose the models and tools of a role](../administration/choose-the-models-and-tools-of-a-role.md) describes. Users choose among the models that their roles grant in the settings of the Agent panel, with the field Model.
+The Agent works for a person only with the models that one of their roles grants, so a model that you list in `AGENT_MODELS` is not available to anyone until a role grants it. A new organization has a role that grants all models of the default agent, as [Choose the models and tools of a role](../administration/choose-the-models-and-tools-of-a-role.md) describes.
+
+## Choose a model for a chat
+
+Open the chat, select the gear in the Agent panel, and choose **Model**. Your next question uses that model. A question already running, including any tool calls it makes, finishes on its original model.
+
+Workspace remembers the selection for that agent in that chat after a reload. You can open another chat in the same browser tab, choose a different model, and ask a question there while the first chat is still running.
 
 ## Check it
 

@@ -1,21 +1,59 @@
 import { useEffect, useMemo } from "react";
 import { Button } from "~/components/ds/atoms/Button";
-import { type Usage, useShallowAccessStore } from "~/lib/state/access";
-import { useShallowCopilotStore } from "~/lib/state/copilot";
-import { isAgentGranted, useCopilotAccessStore } from "~/lib/state/copilotAccess";
+import { useShallowAccessStore } from "~/lib/state/access";
+import {
+  copilotModels,
+  MODEL_SETTING,
+  useShallowCopilotStore,
+} from "~/lib/state/copilot";
+import {
+  isAgentGranted,
+  selectModelId,
+  useCopilotAccessStore,
+} from "~/lib/state/copilotAccess";
 import { useShallowThemeStore } from "~/lib/state/theme";
+import { useBuiltinAgentDescriptor } from "./useBuiltinAgentDescriptor";
 import { useCopilotKeys } from "./useCopilotKeys";
 import { useShallowStreamingStore } from "./useStreaming";
 
-export default function useQueriesLeft(fromUsageInfo = false): {
-  queriesLeft: number | null;
-  usage: Partial<Usage> | null;
-} {
+export default function useQueriesLeft(fromUsageInfo = false) {
   const { has_openai_key } = useCopilotKeys();
-  const selectedCopilot = useShallowCopilotStore((s) => s.selectedCopilot);
+  const { selectedCopilot, configuredModel, pickedModel } = useShallowCopilotStore(
+    (s) => ({
+      selectedCopilot: s.selectedCopilot,
+      configuredModel: s.customFeatureStates?.[MODEL_SETTING],
+      pickedModel:
+        s.selectedCopilot && s.getSelectedModelForAgent(s.selectedCopilot.id),
+    }),
+  );
+  const access = useCopilotAccessStore((s) => s.access);
+  const builtin = useBuiltinAgentDescriptor(selectedCopilot?.id === "default-copilot");
   const usage = useShallowAccessStore((state) => state.usage);
-
-  if (has_openai_key) return { queriesLeft: null, usage };
+  const descriptor =
+    selectedCopilot?.id === "default-copilot"
+      ? (builtin ?? selectedCopilot)
+      : selectedCopilot;
+  const defaultSetting = descriptor?.features?.[MODEL_SETTING];
+  const models = copilotModels(selectedCopilot);
+  const requested =
+    pickedModel ?? (selectedCopilot?.models?.length ? undefined : configuredModel);
+  const model =
+    selectedCopilot && models.length
+      ? selectModelId(
+          access,
+          selectedCopilot.id,
+          models,
+          typeof requested === "string" ? requested : undefined,
+        )
+      : typeof defaultSetting === "object" && typeof defaultSetting.default === "string"
+        ? defaultSetting.default
+        : undefined;
+  const supportsPersonalKey =
+    !!model?.startsWith("openai:") &&
+    !!descriptor?.personal_model_prefixes?.some((prefix) => model.startsWith(prefix));
+  const personal = supportsPersonalKey && has_openai_key;
+  const billing = { supportsPersonalKey, personal };
+  if (personal) return { queriesLeft: null, usage, ...billing };
 
   const callsLimit = usage?.copilot_calls_limit ?? null;
   const tokensLimit = usage?.copilot_tokens_limit ?? null;
@@ -24,7 +62,7 @@ export default function useQueriesLeft(fromUsageInfo = false): {
     (!fromUsageInfo && selectedCopilot?.holderUuid) ||
     (callsLimit === null && tokensLimit === null)
   )
-    return { queriesLeft: null, usage: {} };
+    return { queriesLeft: null, usage: null, ...billing };
 
   const tokensUsedUp =
     tokensLimit !== null && (usage.number_copilot_tokens_day_count ?? 0) >= tokensLimit;
@@ -36,6 +74,7 @@ export default function useQueriesLeft(fromUsageInfo = false): {
         ? Math.max(0, callsLimit - usage.number_copilot_calls_day_count)
         : null,
     usage,
+    ...billing,
   };
 }
 
@@ -45,7 +84,7 @@ export function QueryLimitReached() {
     dispatch: s.dispatch,
   }));
 
-  const { queriesLeft, usage } = useQueriesLeft();
+  const { queriesLeft, usage, supportsPersonalKey } = useQueriesLeft();
   const setApiKeyDialogOpen = useShallowThemeStore((s) => s.setApiKeyDialogOpen);
   const { showWelcome, selectedCopilot } = useShallowCopilotStore((s) => ({
     showWelcome: s.showWelcome,
@@ -93,22 +132,23 @@ export function QueryLimitReached() {
           </p>
           <p className="pt-1 text-xs">
             You've reached your daily limit of Agent{" "}
-            {tokensUsedUp ? "tokens" : "queries"}. Add your OpenAI key or return
-            tomorrow.
+            {tokensUsedUp ? "tokens" : "queries"}. Your limit resets tomorrow.
           </p>
-          <div className="py-2">
-            <Button
-              size="xs"
-              variant="primary"
-              onClick={() => setApiKeyDialogOpen(true)}
-            >
-              Add your OpenAI key
-            </Button>
-          </div>
+          {supportsPersonalKey && (
+            <div className="py-2">
+              <Button
+                size="xs"
+                variant="primary"
+                onClick={() => setApiKeyDialogOpen(true)}
+              >
+                Add your OpenAI key
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     );
-  }, [granted, usage, setApiKeyDialogOpen]);
+  }, [granted, usage, supportsPersonalKey, setApiKeyDialogOpen]);
 
   useEffect(() => {
     if (limitReached && queriesLeft !== 0) {

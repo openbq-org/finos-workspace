@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import { expect } from "expect";
 import { fn } from "jest-mock";
-import { configureFetchPolicy, fetchClientUrl, isBlockedAddress } from "../../../../src/lib/safe-fetch.ts";
+import { configureFetchPolicy, fetchClientUrl, isBlockedAddress, pinnedLookup } from "../../../../src/lib/safe-fetch.ts";
 import { TEST_FETCH_POLICY } from "../../../setup.ts";
 import { logicalUrl } from "../../../helpers/logical-url.ts";
 
@@ -283,23 +283,32 @@ describe("fetchClientUrl — size", () => {
   });
 });
 
+type PinnedInit = Omit<RequestInit, "dispatcher"> & { dispatcher?: { address?: string } };
+
+const pinnedTo = (address: string) =>
+  ({ address, close: async () => {}, destroy: async () => {} }) as unknown as import("undici").Dispatcher;
+
 describe("fetchClientUrl — the address that was checked is the address that is connected to", () => {
-  it("connects to the address it looked up, as the name it was asked for, and checks the certificate for the name", async () => {
-    let seen: { url: string; host: string | null; serverName?: string } | null = null;
-    globalThis.fetch = fn(async (input: string | URL | Request, init?: RequestInit & { tls?: { serverName?: string } }) => {
-      seen = { url: String(input), host: new Headers(init?.headers).get("host"), serverName: init?.tls?.serverName };
+  beforeEach(() => {
+    configureFetchPolicy({ resolve: async () => [PUBLIC_IP], connect: pinnedTo });
+  });
+
+  it("asks for the URL as it is, so the Host header and the certificate are the name's, and connects to the address it looked up", async () => {
+    let seen: { url: string; host: string | null; address?: string } | null = null;
+    globalThis.fetch = fn(async (input: string | URL | Request, init?: PinnedInit) => {
+      seen = { url: String(input), host: new Headers(init?.headers).get("host"), address: init?.dispatcher?.address };
       return new Response("ok");
     }) as unknown as typeof fetch;
     await fetchClientUrl("https://docs.example.org/a.csv?x=1");
-    expect(seen as unknown).toEqual({ url: `https://${PUBLIC_IP}/a.csv?x=1`, host: "docs.example.org", serverName: "docs.example.org" });
+    expect(seen as unknown).toEqual({ url: "https://docs.example.org/a.csv?x=1", host: null, address: PUBLIC_IP });
   });
 
   it("is not fooled by a name that answers with a public address to the check and an internal one to the connection (DNS rebinding)", async () => {
     let lookups = 0;
-    configureFetchPolicy({ resolve: async () => (++lookups === 1 ? [PUBLIC_IP] : ["169.254.169.254"]) });
-    const connectedTo: string[] = [];
-    globalThis.fetch = fn(async (input: string | URL | Request) => {
-      connectedTo.push(new URL(String(input)).hostname);
+    configureFetchPolicy({ resolve: async () => (++lookups === 1 ? [PUBLIC_IP] : ["169.254.169.254"]), connect: pinnedTo });
+    const connectedTo: (string | undefined)[] = [];
+    globalThis.fetch = fn(async (_input: string | URL | Request, init?: PinnedInit) => {
+      connectedTo.push(init?.dispatcher?.address);
       return new Response("ok");
     }) as unknown as typeof fetch;
     await fetchClientUrl("https://rebind.example.org/");
@@ -309,56 +318,61 @@ describe("fetchClientUrl — the address that was checked is the address that is
 
   it("looks a name up again at every redirect, and connects to the address checked for that one", async () => {
     const answers: Record<string, string> = { "a.example.org": "93.184.216.34", "b.example.org": "93.184.216.35" };
-    configureFetchPolicy({ resolve: async (name) => [answers[name]] });
-    const connected: string[] = [];
-    globalThis.fetch = fn(async (input: string | URL | Request) => {
-      const host = new URL(String(input)).hostname;
-      connected.push(host);
-      return host === "93.184.216.34" ? new Response(null, { status: 302, headers: { location: "https://b.example.org/next" } }) : new Response("done");
+    configureFetchPolicy({ resolve: async (name) => [answers[name]], connect: pinnedTo });
+    const connected: (string | undefined)[] = [];
+    globalThis.fetch = fn(async (input: string | URL | Request, init?: PinnedInit) => {
+      connected.push(init?.dispatcher?.address);
+      return new URL(String(input)).hostname === "a.example.org"
+        ? new Response(null, { status: 302, headers: { location: "https://b.example.org/next" } })
+        : new Response("done");
     }) as unknown as typeof fetch;
     expect(await (await fetchClientUrl("https://a.example.org/")).text()).toBe("done");
     expect(connected).toEqual(["93.184.216.34", "93.184.216.35"]);
   });
 
   it("tries the next address of a name when it cannot connect to the first", async () => {
-    configureFetchPolicy({ resolve: async () => ["93.184.216.34", "93.184.216.35"] });
-    const tried: string[] = [];
-    globalThis.fetch = fn(async (input: string | URL | Request) => {
-      const host = new URL(String(input)).hostname;
-      tried.push(host);
-      if (host === "93.184.216.34") throw new Error("connection refused");
+    configureFetchPolicy({ resolve: async () => ["93.184.216.34", "93.184.216.35"], connect: pinnedTo });
+    const tried: (string | undefined)[] = [];
+    globalThis.fetch = fn(async (_input: string | URL | Request, init?: PinnedInit) => {
+      tried.push(init?.dispatcher?.address);
+      if (init?.dispatcher?.address === "93.184.216.34") throw new Error("connection refused");
       return new Response("ok");
     }) as unknown as typeof fetch;
     expect(await (await fetchClientUrl("https://two.example.org/")).text()).toBe("ok");
     expect(tried).toEqual(["93.184.216.34", "93.184.216.35"]);
   });
 
-  it("brackets an IPv6 address", async () => {
-    configureFetchPolicy({ resolve: async () => ["2606:2800:220:1:248:1893:25c8:1946"] });
-    let url = "";
-    globalThis.fetch = fn(async (input: string | URL | Request) => {
-      url = String(input);
-      return new Response("ok");
-    }) as unknown as typeof fetch;
-    await fetchClientUrl("http://v6.example.org:8080/p");
-    expect(url).toBe("http://[2606:2800:220:1:248:1893:25c8:1946]:8080/p");
-  });
-
   it("does not pin an address it was given as an address", async () => {
-    let seen: { url: string; host: string | null } | null = null;
-    globalThis.fetch = fn(async (input: string | URL | Request, init?: RequestInit) => {
-      seen = { url: String(input), host: new Headers(init?.headers).get("host") };
+    let seen: { url: string; dispatcher: unknown } | null = null;
+    globalThis.fetch = fn(async (input: string | URL | Request, init?: PinnedInit) => {
+      seen = { url: String(input), dispatcher: init?.dispatcher };
       return new Response("ok");
     }) as unknown as typeof fetch;
     await fetchClientUrl("http://93.184.216.34/x");
-    expect(seen as unknown).toEqual({ url: "http://93.184.216.34/x", host: null });
+    expect(seen as unknown).toEqual({ url: "http://93.184.216.34/x", dispatcher: undefined });
   });
 
   it("fails when every address fails, with the last error", async () => {
-    configureFetchPolicy({ resolve: async () => ["93.184.216.34", "93.184.216.35"] });
+    configureFetchPolicy({ resolve: async () => ["93.184.216.34", "93.184.216.35"], connect: pinnedTo });
     globalThis.fetch = fn(async () => {
       throw new Error("nobody answers");
     }) as unknown as typeof fetch;
     await expect(fetchClientUrl("https://dead.example.org/")).rejects.toThrow("nobody answers");
+  });
+});
+
+describe("pinnedLookup", () => {
+  const ask = (address: string, all: boolean) =>
+    new Promise<unknown[]>((resolve) => {
+      pinnedLookup(address)("any.example.org", { all }, (...answer: unknown[]) => resolve(answer));
+    });
+
+  it("answers every lookup with the checked address, whatever name is asked", async () => {
+    expect(await ask("93.184.216.34", false)).toEqual([null, "93.184.216.34", 4]);
+    expect(await ask("93.184.216.34", true)).toEqual([null, [{ address: "93.184.216.34", family: 4 }]]);
+  });
+
+  it("gives an IPv6 address its family", async () => {
+    expect(await ask("2606:2800:220:1:248:1893:25c8:1946", true)).toEqual([null, [{ address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 }]]);
   });
 });

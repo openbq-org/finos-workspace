@@ -16,6 +16,8 @@ const AgentDescriptorSchema = z.object({
   endpoints: z
     .object({ query: z.string().describe("The route that asks the agent a question.") })
     .describe("The routes that the agent serves."),
+  personal_model_prefixes: z.array(z.string()).optional().describe("Model prefixes that can use the user’s own provider key."),
+  artifact_retrieval: z.boolean().describe("The agent can retrieve earlier chat artifacts as widgets."),
   skills: z.array(z.unknown()).describe("The skills that the agent offers."),
   features: z
     .record(z.string(), z.unknown())
@@ -71,7 +73,9 @@ agentsRouter.get(agentsDescriptorRoute.path, (c) => {
       description:
         "An open-source, model-agnostic agent for the FINOS Workspace",
       endpoints: { query: "/v1/query" },
+      artifact_retrieval: true,
       skills: agentSkills(),
+      ...(process.env.AGENT_AUTH !== "none" && { personal_model_prefixes: ["openai:"] }),
       features: {
         streaming: true,
         "widget-dashboard-select": true,
@@ -80,6 +84,11 @@ agentsRouter.get(agentsDescriptorRoute.path, (c) => {
         "mcp-tools": true,
         "file-upload": true,
         ...(transcribeModel() ? { "speech-to-text": true } : {}),
+        "workspace-web-search": {
+          label: "Web Search",
+          default: true,
+          description: "Allows the agent to search the web.",
+        },
         "prompt-suggestions": {
           label: "Follow-up Suggestions",
           default: true,

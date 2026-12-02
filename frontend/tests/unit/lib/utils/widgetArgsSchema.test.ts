@@ -92,6 +92,7 @@ describe("the ui_args schema", () => {
               id: "chart",
               settings: {
                 schema: {
+                  description: "Chart appearance.",
                   properties: {
                     palette: {
                       type: "string",
@@ -110,6 +111,13 @@ describe("the ui_args schema", () => {
       vizHandlers: { chart: { plugin: "acme-charts", widget: "chart" } },
     });
     const schema = uiArgsSchema({ type: "chart" } as unknown as WidgetT);
+    expect(schema.properties).toMatchObject({
+      config: {
+        description: expect.stringMatching(
+          /Chart appearance\..*keep their saved overrides/,
+        ),
+      },
+    });
     expect(
       argsProblems(schema, { config: { palette: "warm", smooth: true } }, "ui_args"),
     ).toEqual([]);

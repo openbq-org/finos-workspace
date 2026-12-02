@@ -2,10 +2,12 @@ import type {
   QueryRequest,
   UploadedDocument,
   Widget,
-  WidgetParam,
   WorkspaceState,
 } from "../protocol/types.ts";
 import { type CatalogSkill, skillsCatalog } from "../skills/index.ts";
+import { fileWidgetExtension, widgetDocumentSource } from "./file-docs.ts";
+import { describeWidgetParam } from "../widgets/tiers.ts";
+import { clipForModel } from "./clip.ts";
 import { renderToolCatalog, renderToolNotes, type ToolCatalog } from "./tool-groups.ts";
 
 const BASE_PROMPT =
@@ -13,12 +15,12 @@ const BASE_PROMPT =
   "When discussing financial data, be precise with numbers and cite timeframes.\n\n" +
   "HOW YOU WORK:\n" +
   "- You are given the current turn and tools to recover everything else; look things up instead of guessing or asking. " +
-  "Earlier in this chat: recall_conversation. The user's data: search_widgets, then get_widget_data. Files: get_widget_data loads them, query_documents reads them.\n" +
+  "Earlier in this chat: recall_conversation. For a new source: search_widgets, then get_widget_data. Query loaded sources directly.\n" +
   "- Never fabricate data. Facts come from tool results. The widget list below is METADATA about what exists, not data. " +
   "Answer from your own knowledge only for general or conceptual questions that need no live data.\n" +
-  "- For a data question, if a connected widget could plausibly answer it, call search_widgets to discover (do not skip it because most widgets are listed only as a count) and then get_widget_data. " +
+  "- For a data question that needs a new source, if a connected widget could plausibly answer it, call search_widgets to discover (do not skip it because most widgets are listed only as a count) and then get_widget_data. " +
   "If the user names an entity (company, ticker, topic) that is not in the lists below, search for it among the connected widgets BEFORE falling back to a different visible widget; do not substitute a related widget for the one they asked about.\n" +
-  "- Not loaded is a fetch, not a question: when a listed widget's data could answer a question about data, call get_widget_data for it and keep answering in the same turn, without asking permission. " +
+  "- Not loaded is a fetch, not a question: when a listed widget's data could answer a question about data and the source is new, call get_widget_data for it and keep answering in the same turn, without asking permission. " +
   "Absence from the loaded tables means only that you have not fetched it; it is not evidence that the widget is empty, broken or unavailable.\n" +
   "- After a fetch, report what actually happened. A widget that errors, comes back with no rows, or needs a required parameter you cannot determine is a real limitation: name the widget and say plainly what failed instead of guessing values or re-fetching it unchanged. " +
   "Asking for a parameter value you cannot resolve is correct; asking whether to load data is not.\n" +
@@ -39,8 +41,8 @@ const BASE_PROMPT =
   "- If a widget param shows REQUIRED you MUST supply its value as the tool's parameter arguments (`input_args`, or `data_args` in the FINOS Workspace's get_widget_data). Use the listed params for exact option values; do not guess enums (`m`, not `monthly`). " +
   "If you do not know the exact identifier a widget needs (series ID, symbol, country code, release ID, survey code, instrument), first find and load a companion discovery widget from the same source (names like Search, Lookup, Available, Reference, Directory, Instruments, Screener) and choose the value from what it returns. " +
   "To compare entities, prefer reusing a widget that takes a parameter such as `symbol` with a new value before searching for a different widget. Override existing values when the user asks for something different.\n" +
-  "- File widgets are tagged [FILE: type] and hold NO data until get_widget_data loads them. Images come back as pictures, TXT/MD/HTML as text, CSV/XLSX as rows (tables). " +
-  "A PDF or DOCX comes back as a note that it is loaded for searching: read it with query_documents (your question, doc_ids [its uuid]) and say the page of what you find; never guess what is in it. query_documents finds nothing in a file that was not loaded first.\n\n" +
+  "- File names and formats are metadata. On a follow-up about a file, image or artifact, search its existing source ID directly. Reload the widget once if search reports the source missing or stale. Read direct media in place. CSV/XLSX yield rows. " +
+  "Reading PDF or DOCX contents requires document search. If it is unavailable, tell the user and never guess what is in the file.\n\n" +
   "ANSWERING:\n" +
   "- The answer is what you write in the step where you call no more tools. Text you write in a step that also calls a tool is shown to the user as your reasoning, not as the answer: keep it to one short line of intent, or write none, and write the answer only AFTER the final tool result.\n" +
   "- NEVER output code or tool-call JSON as text; use the tool call mechanism. After inspecting a tool result, continue with the next concrete step or answer from it.\n" +
@@ -76,19 +78,13 @@ const SUGGESTIONS_TOOL_PROMPT =
   SUGGESTIONS_RULES +
   "Always call suggest_followups, even for short answers — do not write the suggestions as plain text.\n";
 
-function describeParam(p: WidgetParam): string {
-  const value = p.current_value ?? p.default_value;
-  const display = value == null ? "REQUIRED" : String(value);
-  return `${p.name}:${p.type}=${display}`;
-}
-
 const FILE_EXTENSIONS = new Set([
-  "png", "jpg", "jpeg", "gif", "webp", "pdf", "csv", "xlsx", "xls", "docx", "txt", "md",
+  "png", "jpg", "jpeg", "gif", "webp", "svg", "pdf", "csv", "xlsx", "xls", "docx", "txt", "md", "html",
 ]);
 
 function getFileTag(w: Widget): string {
-  const ext = (w.metadata?.extension as string) ?? (w.metadata?.fileType as string);
-  if (ext && FILE_EXTENSIONS.has(ext.toLowerCase())) return ` [FILE: ${ext}]`;
+  const ext = fileWidgetExtension(w);
+  if (ext && FILE_EXTENSIONS.has(ext)) return ` [FILE: ${ext}]`;
   return "";
 }
 
@@ -98,18 +94,26 @@ function describeWidgets(
   label: string,
   widgets: Widget[],
   linkedTool: (widget: Widget) => string | undefined = () => undefined,
+  searched?: ReadonlySet<string>,
 ): string {
   if (!widgets.length) return "";
   const listed = widgets.slice(0, MAX_LISTED_WIDGETS);
   const more = widgets.length - listed.length;
   const items = listed
     .map((w) => {
-      const params = w.params.map(describeParam).join(", ");
+      const params = w.params.map(describeWidgetParam).join(", ");
       const fileTag = getFileTag(w);
-      const typeTag = w.widget_type === "iframe" ? " [iframe]" : w.widget_type === "plugin" ? " [plugin]" : "";
+      const artifact = w.origin === "Workspace" && w.widget_id.startsWith("chat-artifact:");
+      const typeTag = artifact ? " [chat artifact]" : w.widget_type === "iframe" ? " [iframe]" : w.widget_type === "plugin" ? " [plugin]" : "";
+      let searchTag = "";
+      if (searched?.size) {
+        const args = Object.fromEntries(w.params.map((p) => [p.name, p.current_value ?? p.default_value]));
+        const id = widgetDocumentSource(w.uuid ?? w.widget_id, args);
+        if (searched.has(id)) searchTag = ` [search directly with doc_ids: ["${id}"]]`;
+      }
       const tool = linkedTool(w);
       const toolTag = tool ? ` [query tool: ${tool}]` : "";
-      return `- ${w.name} (${w.widget_id}) [origin: ${w.origin}] [uuid: ${w.uuid}]:${fileTag}${typeTag}${toolTag} ${w.description}${params ? ` [${params}]` : ""}`;
+      return `- ${w.name} (${w.widget_id}) [origin: ${w.origin}] [uuid: ${w.uuid ?? w.widget_id}]:${fileTag}${typeTag}${toolTag}${searchTag} ${clipForModel(w.description ?? "", 500)}${params ? ` [${params}]` : ""}`;
     })
     .join("\n");
   const rest = more > 0 ? `\n- …and ${more} more: use search_widgets to see them.` : "";
@@ -157,9 +161,7 @@ function describeUploadedDocuments(docs: UploadedDocument[]): string {
   return (
     "\n## Uploaded Documents\n" +
     `${docs.length} document${docs.length === 1 ? "" : "s"} attached to this conversation. ` +
-    "Search them with the `query_documents` MCP tool — pass a natural-language question; the tool returns the most relevant chunks plus citations. " +
-    "Filter to specific files via `doc_ids: [...]` when the user references a particular document. " +
-    "Do NOT try to read these via get_widget_data.\n" +
+    "These uploads have document IDs and no widget to load.\n" +
     items
   );
 }
@@ -203,7 +205,7 @@ function buildDateSection(timezone: string): string {
   return (
     `CURRENT DATE: ${formatCurrentDate(new Date(), timezone)}. This is today — it is authoritative. ` +
     "Your training data ends earlier, so for anything time-sensitive (recent events, news, \"latest\"/\"current\"/\"this year\", or date math) rely on this date rather than your training assumptions. " +
-    "When you call web_search for recent information, use the year shown here." +
+    "Use the year shown here when looking up recent information." +
     `\nUser timezone: ${timezone}`
   );
 }
@@ -215,18 +217,29 @@ function describeDisabledCapabilities(disabled: readonly string[]): string | nul
   const what = search && fetch ? "searching the web and reading pages from it" : search ? "searching the web" : "reading pages from the web";
   const rest = search && fetch
     ? "You have no tool for the web. If the user asks for something that needs it, say that it is switched off for them and answer from what you know or from their data; do not try to get around it."
-    : search
-      ? "You can still read a page whose address the user gives you, but not look for one."
-      : "You can still search the web, but you cannot read a page from it: give what a search shows and the addresses, and say that reading them is switched off.";
+    : "Use the web capabilities offered in this session and tell the user if the restriction prevents an answer.";
   return `\nWEB ACCESS: your administrator has switched off ${what} for this user. ${rest}`;
 }
 
+const WEB_SEARCH_FAILED =
+  "\nWEB SEARCH FAILED: web_search returned an error earlier in this answer, so it is gone for the rest of it. " +
+  "Do not look for tools and do not fetch pages to make up for it. " +
+  "Say in one sentence that web search is unavailable right now, then answer from what you know, from their data, or from results you already have.";
+
+const WEB_SEARCH_SWITCHED_OFF =
+  "\nWEB SEARCH IS OFF: the user switched Web Search off in the chat's settings, so you have no tool that searches the web, and no tool group will give you one. " +
+  "When the question needs a web search, do not look for tools and do not fetch pages to find the answer another way. " +
+  "Reply at once, in one sentence, that Web Search is switched off and that they can turn it on in the chat's settings, then answer from what you know or from their data if that helps. " +
+  "You may still read a page whose address the user gives you.";
+
 export interface PromptOptions {
   disabledCapabilities?: readonly string[];
+  webSearch?: "off" | "failed";
   promptSuggestionsEnabled?: boolean;
   suggestionsVia?: "inline" | "tool";
   workspaceState?: WorkspaceState | null;
   toolCatalog?: ToolCatalog;
+  searched?: ReadonlySet<string>;
   linkedTool?: (widget: Widget) => string | undefined;
   loadedGroups?: ReadonlySet<string>;
   timezone?: string;
@@ -246,13 +259,16 @@ export function buildSystemPrompt(
     if (notes) sections.push(notes);
   }
 
-  const webAccess = describeDisabledCapabilities(options?.disabledCapabilities ?? []);
+  const disabled = options?.disabledCapabilities ?? [];
+  const webAccess = describeDisabledCapabilities(disabled);
   if (webAccess) sections.push(webAccess);
+  if (options?.webSearch && !disabled.includes("SEARCH_WEB"))
+    sections.push(options.webSearch === "off" ? WEB_SEARCH_SWITCHED_OFF : WEB_SEARCH_FAILED);
 
   const documents = request.documents ?? [];
-  if (documents.length > 0) sections.push(describeUploadedDocuments(documents));
+  if (documents.length > 0) sections.push(clipForModel(describeUploadedDocuments(documents), 4_000));
 
-  sections.push(describeSkillsCatalog(skillsCatalog(request)));
+  sections.push(clipForModel(describeSkillsCatalog(skillsCatalog(request)), 6_000));
 
   const primary = request.widgets?.primary ?? [];
   const secondary = request.widgets?.secondary ?? [];
@@ -264,8 +280,8 @@ export function buildSystemPrompt(
     const parts: string[] = [];
     if (hasPrimaryOrSecondary) {
       parts.push(
-        describeWidgets("Widgets added to this conversation", primary, options?.linkedTool),
-        describeWidgets("Widgets on the current dashboard", secondary, options?.linkedTool),
+        describeWidgets("Widgets added to this conversation", primary, options?.linkedTool, options?.searched),
+        describeWidgets("Widgets on the current dashboard", secondary, options?.linkedTool, options?.searched),
       );
     }
     if (hasExtra) {
@@ -274,13 +290,13 @@ export function buildSystemPrompt(
       );
     }
     const counts = `${primary.length} added to context, ${secondary.length} on dashboard, ${extra.length} connected`;
-    sections.push(`\nAvailable data sources (${counts}):${parts.filter(Boolean).join("\n")}`);
+    sections.push(clipForModel(`\nAvailable data sources (${counts}):${parts.filter(Boolean).join("\n")}`, 12_000, "use search_widgets for other widgets"));
   } else {
     sections.push("\nNo widgets or data sources are currently available in this session.");
   }
 
   if (options?.workspaceState) {
-    sections.push(describeDashboardContext(options.workspaceState));
+    sections.push(clipForModel(describeDashboardContext(options.workspaceState), 4_000, "use the workspace snapshot for dashboard details"));
   }
 
   if (options?.promptSuggestionsEnabled) {

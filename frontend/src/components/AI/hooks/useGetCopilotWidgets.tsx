@@ -390,7 +390,7 @@ export function useGetCopilotWidgets() {
         name: file.name,
         description: file.description,
         params: [],
-        metadata: { extension: file.url?.split(".")?.pop() },
+        metadata: { extension: file.name.split(".").pop()?.toLowerCase() },
       } as CopilotWidget);
     }
 

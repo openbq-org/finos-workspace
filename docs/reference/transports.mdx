@@ -38,7 +38,7 @@ A FINOS Workspace deployment is several processes, and they talk to each other o
 | The API and the worker to the database | The engine that `DATABASE_TYPE` selects: MySQL, PostgreSQL or SQLite. | The database credentials for reads and for writes. | [Database tables](schemas/database.mdx) |
 | The API, the worker and the agent to Valkey | The Redis protocol. | The Valkey credentials. | See below. |
 | The agent to model providers | HTTPS through the provider's SDK, or HTTP for Ollama. Dictation with an NVIDIA model uses gRPC over TLS. | The provider's key. | [Agent and MCP server](configuration/agent.mdx) |
-| The agent MCP server to the web | HTTPS to DuckDuckGo and to the pages that a user's conversation names, and to the embedding provider. | The provider's key, for embeddings. | [Agent MCP server](mcp/agent-mcp.mdx) |
+| The agent MCP server to the web | HTTPS to the configured web search service, to the pages that a user's conversation names or to the page fetch service, and to the embedding provider. | The search and fetch services' keys, and the provider's key for embeddings. | [Agent MCP server](mcp/agent-mcp.mdx) |
 
 ### What Valkey carries
 

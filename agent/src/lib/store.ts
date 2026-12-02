@@ -13,6 +13,7 @@ export interface Store {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, ttlSeconds: number): Promise<void>;
   del(key: string): Promise<void>;
+  setIndexedValue(index: string, field: string, key: string, value: string | null, ttlSeconds: number): Promise<void>;
 
   take(key: string, max: number, windowMs: number): Promise<boolean>;
   record(key: string, max: number, windowMs: number): Promise<void>;
@@ -80,6 +81,22 @@ export function createLocalStore(now: () => number = Date.now): Store {
       records.delete(key);
       windows.delete(key);
       leases.delete(key);
+    },
+    async setIndexedValue(index, field, key, value, ttlSeconds) {
+      const current = records.get(index);
+      const fields = current && current.expires > now() ? current.fields : Object.create(null) as Record<string, string>;
+      if (value === null) {
+        values.delete(key);
+        delete fields[field];
+        if (Object.keys(fields).length === 0) records.delete(index);
+      } else {
+        const expires = now() + ttlSeconds * 1000;
+        values.set(key, { value, expires });
+        fields[field] = "1";
+        records.set(index, { fields, expires });
+        keepBounded(values);
+        keepBounded(records);
+      }
     },
 
     async take(key, max, windowMs) {
@@ -238,21 +255,31 @@ export function createRedisStore(url: string, now: () => number = Date.now): Sto
 
       async lease(k, max, ttlMs = LEASE_TTL_MS) {
         const member = randomUUID();
-        const got = await shared(
+        return shared(
           "lease",
-          async () =>
-            (await client.eval(TAKE, 1, key(k), String(now()), String(ttlMs), String(max), member)) === 1,
-          async (l) => (await l.lease(k, max, ttlMs)) !== null,
+          async () => {
+            const granted = await client.eval(TAKE, 1, key(k), String(now()), String(ttlMs), String(max), member);
+            if (granted !== 1) return null;
+            return () => shared("release", async () => void (await client.zrem(key(k), member)), async () => undefined);
+          },
+          (localStore) => localStore.lease(k, max, ttlMs),
         );
-        if (!got) return null;
-        let given = false;
-        return async () => {
-          if (given) return;
-          given = true;
-          await shared("release", async () => void (await client.zrem(key(k), member)), async () => undefined);
-        };
       },
 
+      setIndexedValue: (index, field, k, value, ttlSeconds) =>
+        shared(
+          "setIndexedValue",
+          async () => {
+            const transaction = client.multi();
+            if (value === null) transaction.del(key(k)).hdel(key(index), field);
+            else {
+              const ttl = Math.max(1, Math.ceil(ttlSeconds));
+              transaction.set(key(k), value, "EX", ttl).hset(key(index), field, "1").expire(key(index), ttl);
+            }
+            await transaction.exec();
+          },
+          (localStore) => localStore.setIndexedValue(index, field, k, value, ttlSeconds),
+        ),
       putRecord: (k, fields, ttlSeconds) =>
         shared(
           "putRecord",

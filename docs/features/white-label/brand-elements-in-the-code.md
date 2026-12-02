@@ -32,7 +32,7 @@ These brand elements are written in the code. A deployment changes them only by 
 | What users or AI tools see | Where it is |
 |---|---|
 | The agent's name and description in `/agents.json` | `agent/src/routes/agents.ts` |
-| The User-Agent `Mozilla/5.0 (compatible; Agent/1.0)` of the agent's web requests | `agent/mcp-server/src/tools/backend/web-search.ts` |
+| The User-Agent `Mozilla/5.0 (compatible; Agent/1.0)` of the agent's web requests | `agent/src/lib/html-page.ts` |
 | The names `agent-tools` and `agent-mcp-tools` of the agent's MCP server | `agent/mcp-server/src/app.ts` |
 | The colors, font and "Generated with FINOS Workspace" footer of the Agent's reports and charts | `agent/src/skills/html-report.md`, `html-chart.md`, `html-table.md` |
 | The name "FINOS Workspace MCP" and the instructions that AI hosts see when they connect through the MCP Companion | `backend-api/backend/workspace_mcp/server/__init__.py`, `_guidance.py` |

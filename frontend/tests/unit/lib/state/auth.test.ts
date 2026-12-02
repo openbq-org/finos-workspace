@@ -8,6 +8,7 @@ import {
 import { useAccessStore } from "~/lib/state/access";
 import { clearAgentToken, getAgentToken } from "~/lib/state/agentToken";
 import { useAuthStore } from "~/lib/state/auth";
+import { chatStreamingState, isAnyChatLoading } from "~/lib/state/chatStreaming";
 import { useCopilotStore } from "~/lib/state/copilot";
 import { usePromptLibraryStore } from "~/lib/state/promptLibrary";
 import { useSidebarStore } from "~/lib/state/sidebar";
@@ -151,9 +152,16 @@ describe("useAuthStore", () => {
       vi.mocked(apiLogout).mockResolvedValue({ success: true });
       useAuthStore.setState({ user: makeAuthUser() });
 
+      const controller = new AbortController();
+      chatStreamingState("expiring").dispatch({
+        loading: true,
+        abortController: controller,
+      });
       onSessionRefused?.();
 
-      await vi.waitFor(() => expect(apiLogout).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(controller.signal.aborted).toBe(true));
+      expect(apiLogout).toHaveBeenCalledTimes(1);
+      expect(isAnyChatLoading()).toBe(false);
     });
 
     it("does nothing while nobody is signed in", () => {
@@ -176,6 +184,13 @@ describe("useAuthStore", () => {
       useAuthStore.setState({ user: makeAuthUser() });
       setUserEmail("user@example.com");
       await getAgentToken();
+      const controllers = [new AbortController(), new AbortController()];
+      controllers.forEach((controller, index) =>
+        chatStreamingState(String(index)).dispatch({
+          loading: true,
+          abortController: controller,
+        }),
+      );
       window.sessionStorage.setItem("kept-by-the-page", "state");
       for (const store of [
         useThemeStore,
@@ -196,6 +211,8 @@ describe("useAuthStore", () => {
       await useAuthStore.getState().logout();
 
       expect(apiLogout).toHaveBeenCalledTimes(1);
+      expect(controllers.every((controller) => controller.signal.aborted)).toBe(true);
+      expect(isAnyChatLoading()).toBe(false);
       expect(getUserEmail()).toBe("");
       expect(window.sessionStorage.length).toBe(0);
       expect(localStorage.length).toBe(0);

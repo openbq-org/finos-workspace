@@ -63,7 +63,7 @@ The manifest is closed, so an unknown key blocks the version. Every string and e
 
 <SchemaTable set="manifest" schemaPage="/reference/schemas/plugin-json" />
 
-The host blocks a manifest that asks for the permission <PluginList of="permissionsLater" /> or that contains `signatures`, because this host implements neither.
+The host blocks a manifest that contains `signatures`, because this host does not implement them.
 
 ## Widgets
 
@@ -114,7 +114,7 @@ An action can turn the widget's current state into a widget of its own. With the
 
 The id of a widget matches <PluginValue of="patterns.widgetId" />, and a viz type matches <PluginValue of="patterns.vizType" />. A viz type cannot be one of the built-in types <PluginList of="builtInTypes" />. One plugin cannot handle the same type twice. When two plugins handle a type, the organization's admin chooses which of them renders it.
 
-A type that a plugin handles works with any backend whose `widgets.json` declares a widget of that type and whose endpoint returns what `response` describes. FINOS Workspace adds `theme=dark` or `theme=light` to the endpoint's query, which carries the site's mode, and it asks again when the user switches the mode, exactly as it does for `markdown` and `html` widgets. The backend's author decides what each mode looks like. The names `theme` and `raw` are reserved, so a backend's widgets cannot use them as query parameters of their own. [Widget requests](../protocols/widget-requests.mdx) and [Widget rows](../protocols/raw-rows.md) explain both names.
+A type that a plugin handles works with any backend whose `widgets.json` declares a widget of that type and whose endpoint returns what `response` describes. The field `response.accepts` is `json`, the default, or `file`, which hands the module the answer's bytes as [File answers](module-contract.mdx#file-answers) describes. FINOS Workspace adds `theme=dark` or `theme=light` to the endpoint's query, which carries the site's mode, and it asks again when the user switches the mode, exactly as it does for `markdown` and `html` widgets. The backend's author decides what each mode looks like. The names `theme` and `raw` are reserved, so a backend's widgets cannot use them as query parameters of their own. [Widget requests](../protocols/widget-requests.mdx) and [Widget rows](../protocols/raw-rows.md) explain both names.
 
 The permissions that a widget asks for are listed on [Plugin permissions and commands](commands-and-permissions.mdx), and the traits that `model.traits` binds are described on [Plugin module contract](module-contract.mdx).
 
@@ -141,7 +141,7 @@ The skills of a plugin that is approved and enabled for an organization appear i
 
 ## Artifacts
 
-A widget with `artifact` is a component the agent can use in the chat: it shows the widget under its answer, filled with data it has from the conversation or from the tables it loaded. The user can add the card to a dashboard as a widget of the plugin, which keeps that data.
+A widget with `artifact` is a component the agent can use in the chat: it shows the widget under its answer, filled with data it has from the conversation or from the tables it loaded. The user can add the card to a dashboard as a widget of the plugin, which keeps that data. When the user asks for the component on the dashboard, the agent places it there itself.
 
 ```jsonc
 "artifact": {
@@ -175,7 +175,7 @@ The artifact is part of the version the reviewer approves: the review lists it, 
 
 The `definition` of a handled type describes the `data.<type>` object that a backend writes for that type. It is a closed and bounded JSON Schema of at most <PluginValue of="schemaLint.maxFragmentBytes" unit="bytes" /> and <PluginValue of="schemaLint.maxDepth" /> levels of nesting. Every object has `additionalProperties: false`, or a value schema when the object is a map. Every array has `maxItems` and `items`, and every string has `maxLength`, `enum`, `const` or `pattern`. An enum has at most <PluginValue of="schemaLint.maxEnumValues" /> values, and a pattern has at most <PluginValue of="schemaLint.maxPatternLength" /> characters and no backreferences. The allowed keywords are <PluginValue of="schemaLint.fragmentKeywords" />. FINOS Workspace checks backends' widgets against the definition, and the AI agent reads it when it builds widgets of the type.
 
-The `settings` and `adminSettings` entries describe forms that the host renders. A form is a flat object of at most <PluginValue of="schemaLint.maxSettingsProperties" /> properties, and each property name consists of letters, digits and underscores. Each property has one of the types <PluginValue of="schemaLint.settingsTypes" />, and it may use the keywords <PluginValue of="schemaLint.settingsKeywords" />. The form can mark properties as `required`. The `defaults` must satisfy the schema, and the settings of one instance may not exceed <PluginValue of="limits.maxConfigBytes" unit="bytes" />.
+The `settings` and `adminSettings` entries describe forms that the host renders. A form is a flat object of at most <PluginValue of="schemaLint.maxSettingsProperties" /> properties, and each property name consists of letters, digits and underscores. Each property has one of the types <PluginValue of="schemaLint.settingsTypes" />, and it may use the keywords <PluginValue of="schemaLint.settingsKeywords" />. The host labels the control of a property with its `title`, or with the property name when there is no title, and shows its `description` in a hint beside the label. The form can mark properties as `required`. The `defaults` must satisfy the schema, and the settings of one instance may not exceed <PluginValue of="limits.maxConfigBytes" unit="bytes" />.
 
 ## Checking a package
 

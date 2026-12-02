@@ -6,7 +6,9 @@ import { renderMetrics } from "../../src/lib/metrics.ts";
 import { configureFetchPolicy } from "../../src/lib/safe-fetch.ts";
 import { createMcpApp } from "./app.ts";
 import { scopeSecretProblem } from "./lib/scope-check.ts";
-import { embeddingProblem } from "./tools/backend/documents/retrieve.ts";
+import { documentSearchAvailable } from "./tools/backend/documents/query-documents.ts";
+import { webSearchSetup } from "./tools/backend/web-search.ts";
+import { webFetchSetup } from "./lib/page-fetch.ts";
 
 const logger = getLogger(["mcp", "server"]);
 
@@ -43,10 +45,18 @@ if (workspacePublicUrl) {
 }
 
 
-const embedProblem = embeddingProblem();
-const docRagEnabled = embedProblem === null;
+const docRagEnabled = documentSearchAvailable();
 if (!docRagEnabled) {
-  logger.warn(`${embedProblem} query_documents/list_documents disabled (embeddings unavailable)`);
+  logger.warn("query_documents disabled. Configure a retrieval or vision model and its provider credentials.");
+}
+
+const search = webSearchSetup();
+if ("problem" in search) {
+  logger.warn(`${search.problem} web_search disabled`);
+}
+const pageFetch = webFetchSetup();
+if ("problem" in pageFetch) {
+  logger.warn(`${pageFetch.problem} fetch_webpage will report this until it is fixed`);
 }
 
 const companionToolsEnabled = process.env.COMPANION_TOOLS_ENABLED === "true";
@@ -56,7 +66,7 @@ if (!companionToolsEnabled) {
   );
 }
 
-const app = createMcpApp({ documents: docRagEnabled, companion: companionToolsEnabled });
+const app = createMcpApp({ documents: docRagEnabled, companion: companionToolsEnabled, webSearch: "provider" in search });
 
 const PORT = Number(process.env.MCP_PORT ?? 8787);
 
@@ -76,7 +86,7 @@ if (import.meta.main && METRICS_PORT > 0) {
 if (import.meta.main) {
   serve({ fetch: app.fetch, port: PORT, websocket: { server: new WebSocketServer({ noServer: true }) } });
   logger.info(
-    `MCP server starting port=${PORT} docRagEnabled=${docRagEnabled} companionToolsEnabled=${companionToolsEnabled} bridgeMounted=true`,
+    `MCP server starting port=${PORT} docRagEnabled=${docRagEnabled} companionToolsEnabled=${companionToolsEnabled} webSearch=${"provider" in search ? search.provider.name : "off"} webFetch=${"service" in pageFetch ? (pageFetch.service?.name ?? "direct") : "off"} bridgeMounted=true`,
   );
 }
 

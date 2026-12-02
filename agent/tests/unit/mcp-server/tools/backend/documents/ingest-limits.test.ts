@@ -13,7 +13,7 @@ import {
   type StoredDocument,
 } from "../../../../../../mcp-server/src/tools/backend/documents/store.ts";
 import { chunkDocument } from "../../../../../../mcp-server/src/tools/backend/documents/chunk.ts";
-import { MAX_CHUNK_CHARS, MAX_EXTRACTED_CHARS, MAX_PDF_PAGES } from "../../../../../../mcp-server/src/tools/backend/documents/limits.ts";
+import { MAX_CHUNK_CHARS, MAX_EXTRACTED_CHARS } from "../../../../../../mcp-server/src/tools/backend/documents/limits.ts";
 import { makePdf } from "../../../../../helpers/make-pdf.ts";
 import { makeZip } from "../../../../../helpers/make-zip.ts";
 
@@ -64,10 +64,13 @@ describe("a document that is crafted or enormous", () => {
     expect(listDocuments("alice:c1")).toHaveLength(0);
   });
 
-  it("a PDF with more pages than are read is refused with the numbers", { timeout: 60_000 }, async () => {
-    const res = await ingest("alice:c1", { id: "long", name: "long.pdf", format: "pdf", bytes: makePdf(Array.from({ length: MAX_PDF_PAGES + 1 }, (_, i) => `page ${i}`)) });
-    expect(errorOf(res)).toMatch(/pages|could not be read/);
-    expect(embedCalls).toBe(0);
+  it("indexes the final passage of a 1501-page PDF", { timeout: 60_000 }, async () => {
+    const pages = Array.from({ length: 1501 }, (_, i) => `page ${i + 1}`);
+    await ingest("alice:c1", { id: "long", name: "long.pdf", format: "pdf", bytes: makePdf(pages) });
+    const doc = listDocuments("alice:c1")[0];
+    expect(doc.chunks).toHaveLength(pages.length);
+    expect(doc.chunks.at(-1)).toMatchObject({ page: 1501, text: "page 1501" });
+    expect(embeddedTexts).toContain("page 1501");
   });
 
   it("a text with more characters than are read is refused", { timeout: 60_000 }, async () => {
@@ -124,9 +127,9 @@ describe("what a chat may hold, checked before anything is paid for", () => {
 
 describe("what a user may have read in an hour", () => {
   it("is limited, whichever chat the documents are in, and one user's use is not another's", async () => {
-    process.env.AGENT_INGEST_CHUNKS_PER_HOUR = "3";
     const text = (n: number) =>
       Array.from({ length: n }, (_, i) => `${Array.from({ length: 300 }, (_, j) => `word${i}x${j}`).join(" ")}.`).join("\n\n");
+    process.env.AGENT_INGEST_CHUNKS_PER_HOUR = String(chunkDocument("a", [{ text: text(2) }]).length);
     const first = await ingest("alice:c1", { id: "a", name: "a.txt", format: "txt", bytes: text(2) });
     expect(first.content[0].text).toContain("Hit 1");
     const spent = embeddedValues;

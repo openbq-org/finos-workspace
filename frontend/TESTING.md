@@ -157,6 +157,21 @@ npx playwright test tests/e2e/auth.spec.ts
 npx playwright codegen tests/e2e
 ```
 
+The stack's agent answers from a stub model. `copilot-live.spec.ts` checks the agent with a real
+model and its web tools instead: it asks a question that needs `web_search` and `fetch_webpage`
+and expects both to complete and the answer to cite a finos.org page. It is skipped unless
+`E2E_LIVE_AGENT` is set. Give the stack a real model and a web search service: put
+`NVIDIA_API_KEY`, `TINYFISH_API_KEY`, `WEB_SEARCH_PROVIDER=tinyfish` and
+`WEB_FETCH_PROVIDER=tinyfish` in `agent/.env`, and start the agent with `E2E_DEFAULT_MODEL` set to
+an NVIDIA model. CI does this when the repository's `NVIDIA_API_KEY` and `TINYFISH_API_KEY`
+secrets are available to the run:
+
+```bash
+# from the repository root, with the stack above running and the keys in agent/.env
+E2E_DEFAULT_MODEL=nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --no-deps --wait agent agent-mcp
+cd frontend && E2E_LIVE_AGENT=1 npx playwright test tests/e2e/copilot-live.spec.ts --project=chromium
+```
+
 The `setup` project signs in once and keeps the session in `playwright/.auth/user.json`; the
 other projects start from it. `.github/workflows/e2e.yml` runs the same tests in CI against a
 stack of its own, over HTTPS, with an administrator whose password the run sets.

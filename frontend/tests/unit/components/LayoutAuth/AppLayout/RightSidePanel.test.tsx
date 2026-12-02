@@ -33,7 +33,7 @@ vi.mock("~/lib/contexts/CopilotChatContext", () => ({
 }));
 
 vi.mock("~/components/AI/hooks/useStreaming", () => ({
-  useStreamingStore: { getState: () => ({ dispatch: vi.fn() }) },
+  useStreamingStore: { setState: vi.fn() },
 }));
 
 vi.mock("~/hooks/useIsFirstRender", () => ({

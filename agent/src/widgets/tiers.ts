@@ -1,10 +1,18 @@
-import type { QueryRequest, Widget } from "../protocol/types.ts";
+import type { QueryRequest, Widget, WidgetParam } from "../protocol/types.ts";
+import { boundedJson } from "../lib/bounded-json.ts";
 
 export type WidgetTier = "primary" | "secondary" | "extra";
 
 export interface TieredWidget {
   widget: Widget;
   tier: WidgetTier;
+}
+
+export function describeWidgetParam(param: WidgetParam): string {
+  const value = param.current_value ?? param.default_value;
+  const text = value == null ? "REQUIRED" : typeof value === "object" ? boundedJson(value, 256) : String(value);
+  const display = text !== undefined && text.length <= 256 ? text : "[value omitted for size]";
+  return `${param.name}:${param.type}=${display}`;
 }
 
 const TIER_RANK: Record<WidgetTier, number> = {

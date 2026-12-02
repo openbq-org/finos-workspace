@@ -158,7 +158,7 @@ describe("inspect_webpage — the other views", () => {
 describe("inspect_webpage — which pages can be read", () => {
   it("is a page that is not held, or is held for another chat: the same answer", async () => {
     const id = await fetched();
-    const gone = "That page is not held (a page is kept for 30 minutes, six to a chat). Fetch it again with fetch_webpage, which returns a page_id.";
+    const gone = "That page is not held. Use a page_id from an overview in this chat. Up to six pages are kept per chat for 30 minutes.";
     expect(textOf(await inspect("p-00000000", { view: "text" }))).toBe(gone);
     expect(textOf(await inspect(id, { view: "text" }, "u2:other"))).toBe(gone);
     expect(textOf(await inspect(id, { view: "text" }, null))).toBe(gone);

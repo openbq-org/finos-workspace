@@ -111,9 +111,11 @@ export const WIDGETS_WITHOUT_DISABLED = Object.values(WIDGET_CATALOG).reduce<
   return acc;
 }, []);
 
-export function convertAdvancedBackend(source: Source): WidgetT[] {
+export function convertAdvancedBackend(
+  source: Source,
+  pluginTypes: ReadonlySet<string> = getPluginVizTypes(),
+): WidgetT[] {
   const widgets = source.widgets ?? {};
-  const pluginTypes = getPluginVizTypes();
   return Object.keys(widgets).flatMap((widgetId) => {
     const widget = widgets[widgetId];
     if (!isRenderableVizType(widget.type, pluginTypes)) return [];
@@ -293,6 +295,16 @@ export async function handleWidgetDeletion({
   }
 
   throw new Error("Invalid widget type");
+}
+
+export function downloadText(content: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 export interface FileResponse {

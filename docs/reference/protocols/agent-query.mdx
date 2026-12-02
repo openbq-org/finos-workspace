@@ -148,13 +148,13 @@ This request is the first one of a chat on the dashboard from the [first tutoria
     },
     "current_page_context": "dashboard"
   },
-  "workspace_options": { "widget-global-search": true, "prompt-suggestions": true, "model": "<provider>:<model>" },
+  "workspace_options": { "widget-global-search": true, "prompt-suggestions": true, "workspace-web-search": true, "model": "<provider>:<model>" },
   "tools": [
     {
       "server_id": "agent-tools",
       "name": "The agent Tools_web_search",
       "tool_name": "web_search",
-      "description": "Search the web (DuckDuckGo) for current information. ...",
+      "description": "Search the web for current information. ...",
       "url": "http://agent-mcp:8787/mcp",
       "input_schema": { "type": "object", "properties": { "query": { "type": "string" } }, "required": ["query"] }
     }
@@ -162,7 +162,7 @@ This request is the first one of a chat on the dashboard from the [first tutoria
 }
 ```
 
-The dashboard has no tabs, so its widgets sit in a tab whose id and name are `__no_tab__`. A tool has the `server_id` of its MCP server, the `name` that the agent uses for it, which is the server's name and the tool's name joined by an underscore, the `tool_name` that the server knows, the `url` of the server and the tool's `input_schema`.
+The dashboard has no tabs, so its widgets sit in a tab whose id and name are `__no_tab__`. When the user switches Web Search off in the chat's settings, `workspace_options` has `"workspace-web-search": false` and the agent leaves out the `web_search` tool for that request and tells the model that Web Search is off, so it says so at once instead of looking for another way. A tool has the `server_id` of its MCP server, the `name` that the agent uses for it, which is the server's name and the tool's name joined by an underscore, the `tool_name` that the server knows, the `url` of the server and the tool's `input_schema`.
 
 When the model asks for the widget's data, the response ends with a function call, and the browser posts the conversation again. The second request has the same `widgets`, `context`, `workspace_state`, `workspace_options` and `tools`. It leaves out `urls` and `timezone`, because the time zone now travels in the `extra_state` that the agent returned. Its `messages` are the question, the record of the call and the result:
 
@@ -275,7 +275,7 @@ The function names are these:
 | `function` | What the browser does | Fields of `input_arguments` | Content of `data` |
 |---|---|---|---|
 | `get_widget_data` | Fetches the data of widgets. | `data_sources`, a list of `widget_uuid`, `origin`, `id` and `input_args`. | One entry for each data source, in order. Each entry has `items`, and each item has `content`, a string, or `url`, and a `data_format` with the `data_type` and for files the `filename`, or the entry is an error with an `error_type` and a `content`. [Widget data for the agent](agent-widget-data.mdx) describes them. |
-| `execute_agent_tool` | Runs a tool of an MCP server. For the server `workspace` it runs a [FINOS Workspace tool](../mcp/workspace-mcp.mdx) in the tab. | `server_id`, `tool_name`, which is the `name` that the tool has in the request's `tools`, and `parameters`. | The result of the tool, in the form [Tool results](agent-tool-results.mdx) describes. |
+| `execute_agent_tool` | Runs a tool of an MCP server. For the server `workspace` it runs a [FINOS Workspace tool](../mcp/workspace-mcp.mdx) in the tab. The agent sends none for the tools of its own MCP server when it calls them itself (`AGENT_MCP_URL`). | `server_id`, `tool_name`, which is the `name` that the tool has in the request's `tools`, and `parameters`. | The result of the tool, in the form [Tool results](agent-tool-results.mdx) describes. |
 | `get_skill_content` | Looks up a skill in the user's library. | `slug` and optionally `reason`. | A list with one object. It is `{"status": "success", "data": {"skill": {...}}}` with the skill's `slug`, `description` and `contentMarkdown`, or `{"status": "error", "message": ...}` when the library has no such skill. |
 
 The agent's own commands for working with the FINOS Workspace are the other functions, and they are listed after this section. Each has a list of results in `data`, each with a `status` and a `message`.
@@ -288,7 +288,7 @@ For a `get_widget_data` result the agent reads `content` as text, fetches a `url
 
 ### Several calls in one step
 
-The browser runs one function call at a time and posts again after each. When the model calls several of the FINOS Workspace's tools or dashboard commands in one step, the agent emits the first and records the others in `extra_state`, in `pending_workspace_calls` or `pending_bridge_calls`. On the next request it emits the next call straight away, without asking the model, so one tool result never leaves the others behind. The final request, which carries the last result, goes to the model.
+The browser runs one function call at a time and posts again after each result. When the model asks for multiple calls in one step, the agent emits them in order and carries the remaining calls in `extra_state.pending_tool_calls`. Each MCP call identifies its server and tool. On the next request, the agent checks that the tool is still available and validates its arguments before emitting it. It asks the model again after the queue drains.
 
 ### Extra state
 

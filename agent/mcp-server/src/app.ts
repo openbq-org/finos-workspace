@@ -1,8 +1,7 @@
-import { StreamableHTTPTransport } from "@hono/mcp";
-import { McpServer, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { createMcpHandler, McpServer, type ToolCallback } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import type { ZodRawShape } from "zod";
+import { z, type ZodRawShape } from "zod";
 import { mountBridgeRoutes } from "./bridge/routes.ts";
 import { bridgeManager } from "./bridge/singleton.ts";
 import type { BridgeSessionManager } from "./bridge/state.ts";
@@ -131,9 +130,10 @@ import {
 interface McpFeatures {
   documents: boolean;
   companion: boolean;
+  webSearch: boolean;
 }
 
-export type ToolGroup = "backend" | "documents" | "workspace";
+export type ToolGroup = "backend" | "search" | "documents" | "workspace";
 
 interface Tool {
   name: string;
@@ -147,14 +147,19 @@ function tool<Shape extends ZodRawShape>(
   name: string,
   description: string,
   schema: Shape,
-  handler: ToolCallback<Shape>,
+  handler: ToolCallback<z.ZodObject<Shape>>,
   scoped = false,
 ): Tool {
-  return { name, group, scoped, register: (mcp) => void mcp.tool(name, description, schema, handler) };
+  return {
+    name,
+    group,
+    scoped,
+    register: (mcp) => void mcp.registerTool(name, { description, inputSchema: z.object(schema) }, handler),
+  };
 }
 
 export const TOOLS: readonly Tool[] = [
-  tool("backend", "web_search", webSearchDescription, webSearchSchema, observed("web_search", webSearchHandler)),
+  tool("search", "web_search", webSearchDescription, webSearchSchema, observed("web_search", webSearchHandler)),
   tool("backend", "fetch_webpage", fetchWebpageDescription, fetchWebpageSchema, observed("fetch_webpage", fetchWebpageHandler)),
   tool(
     "backend",
@@ -202,15 +207,16 @@ export const TOOLS: readonly Tool[] = [
 
 const PROMPT_NAMES = ["workspace_tool_usage", "workspace_session_context"] as const;
 
-function enabled(entry: Tool, features: McpFeatures): boolean {
-  if (entry.group === "documents") return features.documents;
+export function isToolEnabled(entry: Tool, features: McpFeatures): boolean {
+  if (entry.group === "search") return features.webSearch;
+  if (entry.name === "query_documents") return features.documents;
   if (entry.group === "workspace") return features.companion;
   return true;
 }
 
 function toolNames(features: McpFeatures): Record<"backend" | "workspace", string[]> {
   const names = (group: "backend" | "workspace") =>
-    TOOLS.filter((entry) => enabled(entry, features) && (group === "workspace") === (entry.group === "workspace")).map(
+    TOOLS.filter((entry) => isToolEnabled(entry, features) && (group === "workspace") === (entry.group === "workspace")).map(
       (entry) => entry.name,
     );
   return { backend: names("backend"), workspace: names("workspace") };
@@ -223,7 +229,7 @@ export async function buildMcpServer(features: McpFeatures): Promise<McpServer> 
   });
 
   for (const entry of TOOLS) {
-    if (enabled(entry, features)) entry.register(mcp);
+    if (isToolEnabled(entry, features)) entry.register(mcp);
   }
 
   if (features.companion) {
@@ -262,12 +268,8 @@ export function createMcpApp(features: McpFeatures, manager: BridgeSessionManage
     }),
   );
 
-  app.post("/mcp", async (c) => {
-    const mcp = await buildMcpServer(features);
-    const transport = new StreamableHTTPTransport();
-    await mcp.connect(transport);
-    return transport.handleRequest(c);
-  });
+  const mcpHandler = createMcpHandler(() => buildMcpServer(features));
+  app.post("/mcp", (c) => mcpHandler.fetch(c.req.raw));
   app.on(["GET", "DELETE"], "/mcp", (c) =>
     c.json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed." }, id: null }, 405),
   );

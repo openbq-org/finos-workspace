@@ -1,6 +1,8 @@
 import type { SSEEvent } from "../../../protocol/types.ts";
 import { IsolationError, runInChild } from "../../../lib/isolate.ts";
 import { getLogger } from "../../../lib/logger.ts";
+import { clipForModel } from "../../clip.ts";
+import { SQL_PREVIEW_CHARS } from "../../row-preview.ts";
 import type { SqlChildInput, SqlChildOutput, SqlOp } from "./child.ts";
 
 const logger = getLogger(["app", "tools", "sql", "isolated"]);
@@ -22,7 +24,7 @@ export async function runSqlIsolated(op: SqlOp, args: unknown, ctx: IsolatedSqlC
   try {
     const out = await runInChild<SqlChildInput, SqlChildOutput>(CHILD, input, { timeoutMs: sqlTimeoutMs(), label: `sql ${op}`, logger });
     ctx.artifactQueue.push(...out.events);
-    return out.text;
+    return clipForModel(out.text, SQL_PREVIEW_CHARS + 3_000, "request fewer columns or a smaller result");
   } catch (error) {
     if (error instanceof IsolationError) {
       switch (error.kind) {

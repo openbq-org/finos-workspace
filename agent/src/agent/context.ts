@@ -37,9 +37,7 @@ function looksLikeRows(value: unknown): value is Record<string, unknown>[] {
   return (
     Array.isArray(value) &&
     value.length > 0 &&
-    typeof value[0] === "object" &&
-    value[0] !== null &&
-    !Array.isArray(value[0])
+    value.every((row) => row !== null && typeof row === "object" && !Array.isArray(row))
   );
 }
 
@@ -48,10 +46,11 @@ export function splitContext(items: unknown): SplitContext {
   if (!Array.isArray(items)) return out;
 
   let tableIdx = 0;
+  const nextSuffix = new Map<string, number>();
   for (const raw of items) {
     if (!raw || typeof raw !== "object") continue;
     const item = raw as Record<string, unknown>;
-    const name = typeof item.name === "string" ? item.name : "context";
+    const name = typeof item.name === "string" ? item.name.slice(0, 120) : "context";
     const description =
       typeof item.description === "string" ? item.description : undefined;
     const data = item.data as
@@ -61,7 +60,7 @@ export function splitContext(items: unknown): SplitContext {
 
     if (dataItems.length === 0) {
       const text = description?.trim();
-      if (text) out.textBlocks.push({ name, description, text: capText(text) });
+      if (text) out.textBlocks.push({ name, text: capText(text) });
       continue;
     }
 
@@ -75,8 +74,14 @@ export function splitContext(items: unknown): SplitContext {
         try {
           const parsed = JSON.parse(content) as unknown;
           if (looksLikeRows(parsed)) {
+            const base = sanitizeTableName(name, tableIdx++);
+            let tableName = base;
+            let suffix = nextSuffix.get(base) ?? 2;
+            while (nextSuffix.has(tableName)) tableName = `${base}_${suffix++}`;
+            nextSuffix.set(base, suffix);
+            nextSuffix.set(tableName, nextSuffix.get(tableName) ?? 2);
             out.tables.push({
-              name: sanitizeTableName(name, tableIdx++),
+              name: tableName,
               rows: parsed,
             });
             pushedAsTable = true;
@@ -85,7 +90,7 @@ export function splitContext(items: unknown): SplitContext {
         }
       }
       if (!pushedAsTable) {
-        out.textBlocks.push({ name, description, text: capText(content) });
+        out.textBlocks.push({ name, description: description?.slice(0, 512), text: capText(content) });
       }
     }
   }

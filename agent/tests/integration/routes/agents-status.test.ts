@@ -57,6 +57,7 @@ describe("GET /agents.json", () => {
     expect(features.streaming).toBe(true);
     expect(features["mcp-tools"]).toBe(true);
     expect(features["prompt-suggestions"]).toHaveProperty("label");
+    expect(features["workspace-web-search"]).toMatchObject({ label: "Web Search", default: true });
     expect(features["model"]).toHaveProperty("type", "select");
   });
 

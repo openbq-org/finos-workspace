@@ -1,29 +1,27 @@
 import { textItem, type ContentItem } from "../../../lib/typed.ts";
-import { ensureHydrated, listDocuments } from "./store.ts";
-import { extractDocument } from "./extract.ts";
-import { chunkDocument } from "./chunk.ts";
-import { embedChunks } from "./retrieve.ts";
-import { upsertDocument, hasDocument } from "./store.ts";
+import { documentProfileMatches, listDocumentMetadata } from "./store.ts";
+import { documentExtractionProfile } from "./ingest.ts";
 import { getLogger } from "../../../lib/logger.ts";
 import { conversationIdSchema, scopeSigSchema } from "../../../lib/scope-check.ts";
-import { documentBytes, shippedDocumentsSchema, type ShippedDocument } from "./payload.ts";
+import type { z } from "zod";
+import { documentMetadataSchema } from "./payload.ts";
 
 const logger = getLogger(["mcp", "documents", "list"]);
 
 export const listDocumentsSchema = {
   "x-agent-conversation-id": conversationIdSchema,
   "x-agent-scope-sig": scopeSigSchema,
-  "x-agent-documents": shippedDocumentsSchema,
+  "x-agent-documents": documentMetadataSchema.array().optional().describe("Attachments known to the agent in this turn."),
 };
 
 export const listDocumentsDescription =
   "List documents currently uploaded in this conversation. " +
-  "Returns each document's id, name, format, and chunk count. " +
-  "Use this when the user asks what files are attached, or to pick `doc_ids` for a targeted `query_documents` call.";
+  "Returns each document's id, name, format, and its chunk count when already indexed. " +
+  "Use this when the user asks which files are attached. Listing needs only their metadata.";
 
 export async function listDocumentsHandler(args: {
   "x-agent-conversation-id"?: string;
-  "x-agent-documents"?: ShippedDocument[];
+  "x-agent-documents"?: z.infer<typeof documentMetadataSchema>[];
 }): Promise<{ content: ContentItem[] }> {
   const conversationId = args["x-agent-conversation-id"];
   if (!conversationId) {
@@ -34,46 +32,22 @@ export async function listDocumentsHandler(args: {
     };
   }
 
-  await ensureHydrated(conversationId);
-
-  const newDocs = args["x-agent-documents"] ?? [];
-  for (const d of newDocs) {
-    if (hasDocument(conversationId, d.id)) continue;
-    try {
-      const bytes = await documentBytes(d);
-      const extracted = await extractDocument(d.format, bytes);
-      if (extracted.totalChars === 0) throw new Error("it has no text to search");
-      const chunks = chunkDocument(d.id, extracted.pages);
-      const embeddings = await embedChunks(chunks);
-      await upsertDocument(conversationId, {
-        id: d.id,
-        name: d.name,
-        format: d.format,
-        chunks,
-        embeddings,
-        ingestedAt: Date.now(),
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      logger.warn(`Same-turn ingest failed for ${d.id}: ${msg}`);
-    }
+  const docs = new Map<string, string>();
+  for (const doc of args["x-agent-documents"] ?? []) {
+    docs.set(doc.id, `- "${doc.name}" (id=${doc.id}, format=${doc.format})`);
   }
-
-  const docs = listDocuments(conversationId);
-  if (docs.length === 0) {
-    return {
-      content: [
-        textItem("No documents are currently loaded in this conversation."),
-      ],
-    };
+  for (const doc of await listDocumentMetadata(conversationId)) {
+    const imageCount = doc.pageEmbeddingCount ?? 0;
+    const images = imageCount ? `, ${imageCount} indexed page image${imageCount === 1 ? "" : "s"}` : "";
+    const status = documentProfileMatches(doc, documentExtractionProfile(doc.format))
+      ? `${doc.chunkCount} chunks${images}${doc.partial ? ", partial extraction" : ""}`
+      : "reload to search with the current configuration";
+    docs.set(doc.id, `- "${doc.name}" (id=${doc.id}, format=${doc.format}, ${status})`);
   }
-  const lines = [
-    `${docs.length} document${docs.length === 1 ? "" : "s"} loaded:`,
-    ...docs.map(
-      (d) =>
-        `- "${d.name}" (id=${d.id}, format=${d.format}, ${d.chunks.length} chunk${d.chunks.length === 1 ? "" : "s"})`,
-    ),
-  ];
-  logger.info("Listed documents", { conversationId, count: docs.length });
+  if (docs.size === 0) {
+    return { content: [textItem("No documents are currently loaded in this conversation.")] };
+  }
+  const lines = [`${docs.size} document${docs.size === 1 ? "" : "s"} attached:`, ...docs.values()];
+  logger.info("Listed documents", { conversationId, count: docs.size });
   return { content: [textItem(lines.join("\n"))] };
 }

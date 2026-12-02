@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "~/lib/state/auth";
+import { type CopilotAccess, getCopilotAccess } from "~/lib/state/copilotAccess";
 import { clearUserEmail, getUserEmail } from "~/lib/state/userEmail";
 import type { LoginResponse } from "~/types/auth.type";
 import { type DeepPartial, partial } from "../../mocks";
@@ -51,6 +52,27 @@ describe("useAuthStore - login", () => {
     useAuthStore.getState().login(createMockLoginResponse());
 
     expect(getUserEmail()).toBe("test@example.com");
+  });
+
+  it("loads the signed-in user's Copilot grants before publishing their profile", () => {
+    const grants: CopilotAccess = {
+      models: [{ agent_id: "default_agent", model_id: "fast" }],
+      mcp: [{ server_url: "https://tools.example.com/mcp", tool_name: "lookup" }],
+      disabled_capabilities: ["SEARCH_WEB"],
+    };
+    const onSignIn = vi.fn(() => getCopilotAccess());
+    const unsubscribe = useAuthStore.subscribe((state) => state.user, onSignIn);
+    try {
+      useAuthStore
+        .getState()
+        .login(createMockLoginResponse({ copilot_access: grants }));
+      expect(onSignIn).toHaveReturnedWith(grants);
+
+      useAuthStore.getState().login(createMockLoginResponse());
+      expect(getCopilotAccess()).toBeNull();
+    } finally {
+      unsubscribe();
+    }
   });
 
   it("sets the name from the user data", () => {

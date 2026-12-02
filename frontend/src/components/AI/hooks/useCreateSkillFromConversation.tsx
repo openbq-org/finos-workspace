@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback } from "react";
 import { toast } from "sonner";
 import { createUserSkill } from "~/api/auth.api";
 import {
@@ -24,8 +24,11 @@ interface GeneratedSkill {
   content: string;
 }
 
-function buildConversationPayload() {
-  const { messages } = useCopilotStore.getState().getCurrentChat();
+function buildConversationPayload(chatUuid?: string) {
+  const store = useCopilotStore.getState();
+  const chat = chatUuid ? store.getChat(chatUuid) : store.getCurrentChat();
+  if (!chat) throw new DOMException("Chat was removed", "AbortError");
+  const { messages } = chat;
   const visible = messages.filter(
     (m): m is HumanMessage | AIMessage =>
       (m.role === "human" || m.role === "ai") &&
@@ -48,13 +51,12 @@ function buildConversationPayload() {
 }
 
 export function useCreateSkillFromConversation() {
-  const abortControllerRef = useRef<AbortController | null>(null);
-
   const fetchSkillInfo = useCallback(
     async (
       args: SaveSkillInputArgumentsT,
       existingSlugs: string[],
       signal: AbortSignal,
+      chatUuid?: string,
     ): Promise<GeneratedSkill> => {
       const response = await fetchAgent(
         `${getConfig().urls.ai}/v1/generate/skill_info`,
@@ -63,7 +65,7 @@ export function useCreateSkillFromConversation() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             skill_generation_request: {
-              conversation: buildConversationPayload(),
+              conversation: buildConversationPayload(chatUuid),
               name_hint: args.name || undefined,
               instructions: args.instructions || undefined,
               existing_slugs: existingSlugs,
@@ -90,7 +92,11 @@ export function useCreateSkillFromConversation() {
   );
 
   const createSkillFromConversation = useCallback(
-    async (args: SaveSkillInputArgumentsT): Promise<CopilotCommandResultT[]> => {
+    async (
+      args: SaveSkillInputArgumentsT,
+      chatUuid?: string,
+      turnSignal?: AbortSignal,
+    ): Promise<CopilotCommandResultT[]> => {
       const { enabled, saveSkillFromChat } = getConfig().copilot;
       if (!(enabled && saveSkillFromChat)) {
         return [
@@ -108,7 +114,10 @@ export function useCreateSkillFromConversation() {
         openSkillDialogWithPrefill,
       } = useSkillsLibraryStore.getState();
 
-      abortControllerRef.current = new AbortController();
+      const controller = new AbortController();
+      const signal = turnSignal
+        ? AbortSignal.any([controller.signal, turnSignal])
+        : controller.signal;
       let editRequested = false;
       const toastId = toast.loading("Saving skill...", {
         style: { pointerEvents: "auto" },
@@ -116,7 +125,7 @@ export function useCreateSkillFromConversation() {
           label: "Edit Skill",
           onClick: () => {
             editRequested = true;
-            abortControllerRef.current?.abort();
+            controller.abort();
             toast.dismiss(toastId);
             openSkillDialogWithPrefill({
               slug: toSlug(args.name || ""),
@@ -130,11 +139,10 @@ export function useCreateSkillFromConversation() {
         const generated = await fetchSkillInfo(
           args,
           useSkillsLibraryStore.getState().skills.map((s) => s.slug),
-          abortControllerRef.current.signal,
+          signal,
+          chatUuid,
         );
-        if (abortControllerRef.current?.signal.aborted) {
-          throw new DOMException("Aborted", "AbortError");
-        }
+        signal.throwIfAborted();
 
         const baseSlug =
           toSlug(generated.slug) || toSlug(args.name || "") || "saved-skill";

@@ -26,3 +26,11 @@ export function signUrl(secret: string, url: string): string {
 export function verifyUrl(secret: string, url: string, signature: string): boolean {
   return verifyScope(secret, `fetch:${url}`, signature);
 }
+
+export function webSearchScope(secret: string, chat: string): string {
+  return signScope(secret, JSON.stringify(["web_search_scope", chat]));
+}
+
+export function webSearchProofInput(scope: string, query: string): string {
+  return JSON.stringify(["web_search", scope, query]);
+}

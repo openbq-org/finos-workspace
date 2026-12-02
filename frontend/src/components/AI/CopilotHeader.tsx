@@ -27,9 +27,7 @@ import type { WidgetT } from "../types";
 import ChatSelection from "./ChatSelection";
 import { useCopilotContextSuggestions } from "./hooks/useCopilotAddToContext";
 import { createCopilotWidget } from "./hooks/useGetCopilotWidgets";
-import { useMentions } from "./hooks/useMentions";
-import { useShallowStreamingStore } from "./hooks/useStreaming";
-import { dispatchCollapseCopilotPanel, dispatchCopilotCommand } from "./hooks/utils";
+import { dispatchCollapseCopilotPanel } from "./hooks/utils";
 
 function getTooltipMessage(tooltip: ReactNode, name: string): ReactNode {
   return isValidElement<{ message?: ReactNode }>(tooltip)
@@ -378,11 +376,6 @@ function CopilotHeader({ showChatActions = true }: { showChatActions?: boolean }
   const isMobile = useMobile((state) => state.isMobile);
   const expandedHeader = usePanelsState("right");
   const stopSubmitRef = useCopilotContext()?.stopSubmitRef;
-  const { removeMentionFromText } = useMentions();
-  const { dispatch, loading } = useShallowStreamingStore((state) => ({
-    dispatch: state.dispatch,
-    loading: state.loading,
-  }));
   const copilot = useShallowCopilotStore((state) => ({
     currentChat: state.currentChat,
     getCurrentChat: state.getCurrentChat,
@@ -412,8 +405,6 @@ function CopilotHeader({ showChatActions = true }: { showChatActions?: boolean }
   }));
 
   const clearChatContext = useCallback(() => {
-    dispatch({ files: [] });
-
     const currentWidgets = copilotData.getCopilotWidgets().selectedWidgets || [];
 
     copilotData.clearSelectedWidgets();
@@ -425,33 +416,20 @@ function CopilotHeader({ showChatActions = true }: { showChatActions?: boolean }
         copilotData.removeDataFromDashboardWidget(widget.uuid, true);
 
         if (copilotData.isMentionTrackedWidget?.(widget.uuid)) {
-          dispatchCopilotCommand((prev) => {
-            const updatedText = removeMentionFromText(prev, widget.uuid ?? "");
-            if (updatedText !== prev) return updatedText;
-            return prev;
-          });
-
           copilotData.removeMentionTrackedWidget(widget.uuid);
         }
       }
     }
-  }, [dispatch, copilotData, removeMentionFromText]);
+  }, [copilotData]);
 
   const buttons = useMemo(
     () => (
       <div className="flex gap-0.5 items-center" id="ws-copilot-header-buttons">
         {showChatActions && (
           <>
-            <Tooltip
-              message={
-                loading
-                  ? "A new chat cannot be started while the agent is in use. To create a new chat, either stop Ada's messages or wait for Ada to finish responding."
-                  : "Create a new chat"
-              }
-              hide={isMobile}
-            >
+            <Tooltip message="Create a new chat" hide={isMobile}>
               <button
-                disabled={loading}
+                aria-label="Create a new chat"
                 onClick={() => {
                   const date = Date.now();
                   clearChatContext();
@@ -568,7 +546,7 @@ function CopilotHeader({ showChatActions = true }: { showChatActions?: boolean }
         </Tooltip>
       </div>
     ),
-    [clearChatContext, stopSubmitRef, copilot, loading, isMobile, showChatActions],
+    [clearChatContext, stopSubmitRef, copilot, isMobile, showChatActions],
   );
 
   const effectiveFullscreen = copilot.isFullscreen || isMobile;

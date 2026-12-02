@@ -50,8 +50,8 @@ export function useDictation(
     async (recording: Blob) => {
       const url = transcribeUrl(agent);
       if (!url) throw new Error("The agent has no address for speech to text.");
-      const wav = encodeWav(await toMono16k(recording), SAMPLE_RATE);
       const headers = new Headers(getCopilotRequestHeaders());
+      const wav = encodeWav(await toMono16k(recording), SAMPLE_RATE);
       headers.delete("Content-Type");
       const form = new FormData();
       form.set("audio", new Blob([wav], { type: "audio/wav" }), "dictation.wav");
@@ -90,10 +90,13 @@ export function useDictation(
       return;
     }
 
+    if (discardRef.current) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
     const chunks: Blob[] = [];
     const recorder = new MediaRecorder(stream);
     recorderRef.current = recorder;
-    discardRef.current = false;
     recorder.ondataavailable = (event) => {
       if (event.data.size > 0) chunks.push(event.data);
     };
@@ -118,14 +121,14 @@ export function useDictation(
     stopTimerRef.current = setTimeout(stop, MAX_RECORDING_MS);
   }, [send, stop]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    discardRef.current = false;
+    return () => {
       clearTimeout(stopTimerRef.current);
       discardRef.current = true;
       if (recorderRef.current?.state === "recording") recorderRef.current.stop();
-    },
-    [],
-  );
+    };
+  }, []);
 
   return { state, start, stop };
 }

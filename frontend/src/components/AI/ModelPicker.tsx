@@ -10,10 +10,12 @@ import {
 } from "../ds/atoms/Select";
 
 export default function ModelPicker() {
-  const { selectedCopilot, selectedModelByAgent, setSelectedModelForAgent } =
+  const { chatUuid, selectedCopilot, storedModelId, setSelectedModelForAgent } =
     useShallowCopilotStore((s) => ({
+      chatUuid: s.getCurrentChat().uuid,
       selectedCopilot: s.selectedCopilot,
-      selectedModelByAgent: s.selectedModelByAgent,
+      storedModelId:
+        s.selectedCopilot && s.getSelectedModelForAgent(s.selectedCopilot.id),
       setSelectedModelForAgent: s.setSelectedModelForAgent,
     }));
 
@@ -27,22 +29,28 @@ export default function ModelPicker() {
     [access, agentId, selectedCopilot?.models],
   );
 
-  const storedModelId = agentId ? selectedModelByAgent[agentId] : undefined;
   const isStoredModelValid =
     storedModelId && models?.some((m) => m.id === storedModelId);
   const currentModel = isStoredModelValid ? storedModelId : (models?.[0]?.id ?? "");
 
   useEffect(() => {
     if (agentId && storedModelId && !isStoredModelValid && models?.[0]?.id) {
-      setSelectedModelForAgent(agentId, models[0].id);
+      setSelectedModelForAgent(agentId, models[0].id, chatUuid);
     }
-  }, [agentId, storedModelId, isStoredModelValid, models, setSelectedModelForAgent]);
+  }, [
+    agentId,
+    chatUuid,
+    storedModelId,
+    isStoredModelValid,
+    models,
+    setSelectedModelForAgent,
+  ]);
 
   const handleChange = useCallback(
     (value: string) => {
-      if (agentId) setSelectedModelForAgent(agentId, value);
+      if (agentId) setSelectedModelForAgent(agentId, value, chatUuid);
     },
-    [agentId, setSelectedModelForAgent],
+    [agentId, chatUuid, setSelectedModelForAgent],
   );
 
   if (!models.length || !agentId) return null;
@@ -50,6 +58,7 @@ export default function ModelPicker() {
   return (
     <SelectRoot value={currentModel} onValueChange={handleChange}>
       <SelectTrigger
+        aria-label="Chat model"
         size="sm"
         className="text-xs h-6 min-w-0 max-w-40 border-none bg-transparent px-1.5 gap-1"
       >

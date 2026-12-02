@@ -81,7 +81,7 @@ export const LeftSidePanel = forwardRef((_, _ref) => {
   });
 
   const onDragging = useCallbackRef((isDragging: boolean) => {
-    useStreamingStore.getState().dispatch({ isDragging });
+    useStreamingStore.setState({ isDragging });
   });
 
   return useMemo(

@@ -1,4 +1,4 @@
-import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/client";
 import { type DebouncedFunc, debounce } from "lodash";
 import isEqual from "lodash.isequal";
 import { toast } from "sonner";
@@ -471,7 +471,8 @@ export const useMcpToolsStore = createWithEqualityFn<McpToolsState>()(
         const isConnected = connection?.state === "ready" && server.enabled;
 
         if (server.iframeWidgetId) {
-          if (!isConnected || seenIframeUrls.has(server.url)) return count;
+          if (!isConnected || !server.toolsEnabled || seenIframeUrls.has(server.url))
+            return count;
           seenIframeUrls.add(server.url);
         }
 
@@ -513,8 +514,8 @@ export const useMcpToolsStore = createWithEqualityFn<McpToolsState>()(
       }
 
       const seenIframeUrls = new Set<string>();
-      for await (const server of servers) {
-        let connection = getMCPConnection(server.id);
+      for (const server of servers) {
+        const connection = getMCPConnection(server.id);
 
         if (server.iframeWidgetId) {
           if (
@@ -522,8 +523,8 @@ export const useMcpToolsStore = createWithEqualityFn<McpToolsState>()(
             connection?.state === "ready" &&
             !seenIframeUrls.has(server.url)
           ) {
-            seenIframeUrls.add(server.url);
             if (!server.toolsEnabled) continue;
+            seenIframeUrls.add(server.url);
             const agreedParams: [string, string][] = [];
             const divergedParams: [string, string[]][] = [];
             for (const [key, values] of iframeParamValues.get(server.url) ?? []) {
@@ -572,14 +573,8 @@ export const useMcpToolsStore = createWithEqualityFn<McpToolsState>()(
           continue;
         }
 
-        if (!(server.enabled && server.toolsEnabled)) continue;
-        connection?.retry?.();
-
-        while (connection?.state === "connecting" || connection?.state === "loading") {
-          connection = getMCPConnection(server.id);
-
-          await new Promise((resolve) => setTimeout(resolve, 300));
-        }
+        if (!(server.enabled && server.toolsEnabled && connection?.state === "ready"))
+          continue;
 
         for (const tool of server.tools) {
           if (tool.enabled) {

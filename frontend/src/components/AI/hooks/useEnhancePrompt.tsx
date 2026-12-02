@@ -7,17 +7,23 @@ import {
 } from "~/lib/constants";
 import { fetchAgent } from "~/lib/state/agentToken";
 import { useShallowAuthStore } from "~/lib/state/auth";
-import type { CopilotContextItem } from "~/lib/state/copilot";
-import { useShallowCopilotStore } from "~/lib/state/copilot";
+import {
+  type CopilotContextItem,
+  copilotModels,
+  MODEL_SETTING,
+  useShallowCopilotStore,
+} from "~/lib/state/copilot";
+import { allowedModels, getCopilotAccess } from "~/lib/state/copilotAccess";
 import type { WidgetSubsetData } from "~/lib/state/copilotData";
 import { useShallowCopilotDataStore } from "~/lib/state/copilotData";
 import { useShallowMcpToolsStore } from "~/lib/state/mcpTools";
 import { showNotification } from "~/lib/utils/toast";
 import {
   computeExpandedWidgets,
-  convertArtifactsToContextItems,
   extractUrls,
+  getArtifactContext,
 } from "./useAiFetchRequestInit";
+import { useBuiltinAgentDescriptor } from "./useBuiltinAgentDescriptor";
 import { useGetCopilotRequestHeaders } from "./useGetCopilotRequestHeaders";
 import { useGetFinalMessagesAndWidgets } from "./useGetFinalMessagesAndWidgets";
 
@@ -25,9 +31,11 @@ export function useEnhancePrompt() {
   const [isEnhancing, setIsEnhancing] = useState(false);
 
   const signedIn = useShallowAuthStore((s) => s.user !== null);
-  const getCurrentChatArtifacts = useShallowCopilotStore(
-    (s) => s.getCurrentChatArtifacts,
-  );
+  const builtin = useBuiltinAgentDescriptor(signedIn);
+  const { getCurrentChat, pickedModel } = useShallowCopilotStore((s) => ({
+    getCurrentChat: s.getCurrentChat,
+    pickedModel: s.getSelectedModelForAgent("default-copilot"),
+  }));
 
   const { getCopilotWidgets, widgetSubsetData } = useShallowCopilotDataStore((s) => ({
     widgetSubsetData: s.widgetSubsetData,
@@ -83,10 +91,29 @@ export function useEnhancePrompt() {
       setIsEnhancing(true);
 
       try {
+        const headers = getCopilotRequestHeaders();
         const { selectedWidgets, temporaryWidgets, allWidgets, workspaceState } =
           getCopilotWidgets();
 
-        const features = getDefaultCopilot().features;
+        const agent = getDefaultCopilot();
+        const configured = customFeatureStates[MODEL_SETTING];
+        const requested =
+          pickedModel ??
+          (builtin?.models?.length || typeof configured !== "string"
+            ? undefined
+            : configured);
+        const models = allowedModels(
+          getCopilotAccess(),
+          agent.id,
+          copilotModels(builtin),
+        );
+        const model = models.find(({ id }) => id === requested)?.id ?? models[0]?.id;
+        const { contextArtifacts, artifactWidgets } = getArtifactContext(
+          getCurrentChat(),
+          agent,
+          builtin?.artifact_retrieval,
+        );
+        const features = agent.features;
         const extraWidgetsCap = Boolean(features?.["widget-global-search"]);
         const mcpToolsEnabled = Boolean(
           features?.["mcp-tools"] && getEnabledToolCount() > 0,
@@ -101,7 +128,7 @@ export function useEnhancePrompt() {
             temporaryWidgets,
             allWidgets,
             mentionWidgets,
-            finalDashboardWidgets,
+            [...finalDashboardWidgets, ...artifactWidgets],
           );
 
         const hasWidgets =
@@ -119,8 +146,6 @@ export function useEnhancePrompt() {
           return promptText;
         }
 
-        const artifacts = getCurrentChatArtifacts();
-        const contextArtifacts = convertArtifactsToContextItems(artifacts);
         const context: (CopilotContextItem | WidgetSubsetData)[] = [
           ...contextArtifacts,
           ...(widgetSubsetData || []),
@@ -129,6 +154,7 @@ export function useEnhancePrompt() {
         const enabledTools = mcpToolsEnabled ? await getEnabledToolsForAgent() : [];
 
         const payload = {
+          model,
           widgets: {
             primary: expandedPrimaryWidgets,
             secondary: expandedSecondaryWidgets,
@@ -151,7 +177,7 @@ export function useEnhancePrompt() {
 
         const response = await fetchAgent(`${getAiApiUrl()}/v1/enhance_prompt`, {
           method: "POST",
-          headers: getCopilotRequestHeaders(),
+          headers,
           body: JSON.stringify(payload),
         });
 
@@ -178,9 +204,12 @@ export function useEnhancePrompt() {
     },
     [
       signedIn,
+      builtin,
+      pickedModel,
+      customFeatureStates,
       getCopilotWidgets,
       getFinalMessagesAndWidgets,
-      getCurrentChatArtifacts,
+      getCurrentChat,
       widgetSubsetData,
       getCopilotRequestHeaders,
       workspaceOptions,

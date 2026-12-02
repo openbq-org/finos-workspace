@@ -69,6 +69,17 @@ test("normalizeData reads records, columns, the split format and ag-grid objects
   assert.deepEqual(normalizeData(null), { rowData: [], columnDefs: [], gridOptions: {} });
 });
 
+test("an artifact with rowData alone exposes sortable columns from all its rows", () => {
+  const rowData = [{ region: "North" }, { region: "South", units: 27 }];
+  const { columnDefs } = normalizeData({ rowData });
+  assert.deepEqual(columnDefs.map((col) => col.field), ["region", "units"]);
+  assert.equal(columnDefs[0].sortable, true);
+  assert.deepEqual(columnDefs[1].type, ["numericColumn"]);
+  assert.deepEqual(normalizeData({ rowData: [] }).columnDefs, []);
+  assert.deepEqual(normalizeData({ rowData, columnDefs: [] }).columnDefs, []);
+  assert.deepEqual(normalizeData({ rowData, columnDefs: [{ field: "region" }] }).columnDefs, [{ field: "region" }]);
+});
+
 test("compactColumnDefs formats numeric columns and leaves the rest alone", () => {
   const out = compactColumnDefs(
     [{ field: "name" }, { field: "units" }, { field: "note" }, { field: "fixed", type: "rightAligned" }, { headerName: "Group", children: [{ field: "units" }] }],

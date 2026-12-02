@@ -8,12 +8,12 @@ function isErrorResult(result: unknown): boolean {
   return (content ?? []).some((item) => typeof item.text === "string" && item.text.includes('"$agent_kind":"error"'));
 }
 
-export function observed<A, R>(tool: string, handler: (args: A) => Promise<R>): (args: A) => Promise<R> {
-  return async (args) => {
+export function observed<A, Rest extends unknown[], R>(tool: string, handler: (args: A, ...rest: Rest) => Promise<R>) {
+  return async (args: A, ...rest: Rest) => {
     const started = performance.now();
     let outcome = "ok";
     try {
-      const result = await handler(args);
+      const result = await handler(args, ...rest);
       if (isErrorResult(result)) outcome = "error";
       return result;
     } catch (error) {

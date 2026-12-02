@@ -47,7 +47,7 @@ function ask(opts: {
 type FunctionCall = {
   function: string;
   input_arguments: { server_id: string; tool_name: string; parameters: Record<string, unknown> };
-  extra_state?: { pending_workspace_calls?: Array<{ tool_name: string; input_arguments: Record<string, unknown> }> };
+  extra_state?: { pending_tool_calls?: Array<{ server_id?: string; tool_name: string; input_arguments: Record<string, unknown> }> };
 };
 
 const functionCalls = (events: SSEEvent[]): FunctionCall[] =>
@@ -137,7 +137,7 @@ describe("a call of the FINOS Workspace's tool", () => {
       tool_name: "Workspace_update_widget",
       parameters: { widget_uuid: "w-1", data_args: { symbol: "MSFT" } },
     });
-    expect(calls[0].extra_state?.pending_workspace_calls).toBeUndefined();
+    expect(calls[0].extra_state?.pending_tool_calls).toBeUndefined();
   });
 
   it("is made one at a time when the model calls several together: the rest wait for their turn", async () => {
@@ -150,30 +150,46 @@ describe("a call of the FINOS Workspace's tool", () => {
     const calls = functionCalls(events);
     expect(calls).toHaveLength(1);
     expect(calls[0].input_arguments.parameters).toEqual({ widget_uuid: "w-1", data_args: { symbol: "MSFT" } });
-    expect(calls[0].extra_state?.pending_workspace_calls).toEqual([
-      { tool_name: "Workspace_update_widget", input_arguments: { widget_uuid: "w-2", data_args: { symbol: "MSFT" } } },
-      { tool_name: "Workspace_update_widget", input_arguments: { widget_uuid: "w-3", data_args: { symbol: "MSFT" } } },
+    expect(calls[0].extra_state?.pending_tool_calls).toEqual([
+      { server_id: "workspace", tool_name: "Workspace_update_widget", input_arguments: { widget_uuid: "w-2", data_args: { symbol: "MSFT" } } },
+      { server_id: "workspace", tool_name: "Workspace_update_widget", input_arguments: { widget_uuid: "w-3", data_args: { symbol: "MSFT" } } },
     ]);
   });
 
-  it("does not make another server's calls wait with the FINOS Workspace's", async () => {
+  it("drains calls across workspace and external servers in model order", async () => {
+    const tools = [...TOOLS, {
+      name: "Agent_Tools_web_search", server_id: "agent", url: "http://agent:8787/mcp", description: "Search the web.",
+      input_schema: { properties: { query: { type: "string" } } },
+    }];
+    const human = { role: "human" as const, content: "Search, then update, then load the instructions." };
     const events = await ask({
-      messages: [{ role: "human", content: "search the web and update the widget" }],
-      tools: [...TOOLS, { name: "Agent_Tools_web_search", server_id: "agent", url: "http://agent:8787/mcp", description: "Search the web." }],
+      messages: [human],
+      tools,
       model: makeMockLlm({
         toolCalls: [
-          { toolName: "Workspace_update_widget", input: { widget_uuid: "w-1" } },
           { toolName: "Agent_Tools_web_search", input: { query: "MSFT" } },
+          { toolName: "Workspace_update_widget", input: { widget_uuid: "w-1" } },
+          { toolName: "get_skill_content", input: { slug: "instructions" } },
         ],
         finishReason: "tool-calls",
       }),
       chat: "wt-mixed",
     });
 
-    const calls = functionCalls(events);
-    expect(calls).toHaveLength(1);
-    expect(calls[0].input_arguments.server_id).toBe("workspace");
-    expect(calls[0].extra_state?.pending_workspace_calls).toBeUndefined();
+    const first = functionCalls(events);
+    expect(first).toHaveLength(1);
+    expect(first[0].input_arguments.server_id).toBe("agent");
+    const spy = makeSpyMockLlm(llmEmitsText("All done."));
+    const searchResult = { ...result(first[0].extra_state), input_arguments: first[0].input_arguments };
+    const second = functionCalls(await ask({ messages: [human, searchResult], tools, model: spy.model, chat: "wt-mixed" }));
+    expect(second).toHaveLength(1);
+    expect(second[0].input_arguments.server_id).toBe("workspace");
+    const third = functionCalls(await ask({ messages: [human, searchResult, result(second[0].extra_state)], tools, model: spy.model, chat: "wt-mixed" }));
+    expect(third).toHaveLength(1);
+    expect(third[0].function).toBe("get_skill_content");
+    expect(third[0].input_arguments).toEqual({ slug: "instructions" });
+    expect(third[0].extra_state?.pending_tool_calls).toBeUndefined();
+    expect(spy.calls).toHaveLength(0);
   });
 });
 
@@ -196,7 +212,7 @@ describe("the calls that wait", () => {
       tool_name: "Workspace_update_widget",
       parameters: { widget_uuid: "w-2", data_args: { symbol: "MSFT" } },
     });
-    expect(calls[0].extra_state?.pending_workspace_calls).toEqual([queued[1]]);
+    expect(calls[0].extra_state?.pending_tool_calls).toEqual([{ ...queued[1], server_id: "workspace" }]);
     expect(events.some((e) => e.event === "copilotMessageChunk")).toBe(false);
   });
 
@@ -211,6 +227,25 @@ describe("the calls that wait", () => {
     expect(functionCalls(events)).toHaveLength(0);
     expect(spy.calls).toHaveLength(1);
     expect(events.some((e) => e.event === "copilotMessageChunk")).toBe(true);
+  });
+
+  it("drops a call whose server or required parameters changed on the next POST", async () => {
+    const tool = {
+      name: "forecast", server_id: "new", url: "https://data.test/mcp",
+      input_schema: { properties: { symbol: { type: "string" } }, required: ["symbol"] },
+    };
+    const spy = makeSpyMockLlm(llmEmitsText("No forecast available."));
+    const events = await ask({
+      tools: [tool],
+      messages: [{ role: "human", content: "Look up a forecast" }, result({ pending_tool_calls: [
+        { server_id: "previous", tool_name: "forecast", input_arguments: { symbol: "MSFT" } },
+        { server_id: "new", tool_name: "forecast", input_arguments: {} },
+      ] })],
+      model: spy.model,
+      chat: "wt-changed",
+    });
+    expect(functionCalls(events)).toHaveLength(0);
+    expect(spy.calls).toHaveLength(1);
   });
 
   it("are made only of the FINOS Workspace's tools that the request has: what comes back from the browser is not trusted", async () => {

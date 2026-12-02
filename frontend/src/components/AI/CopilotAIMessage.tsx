@@ -161,6 +161,14 @@ export default function CopilotAIMessage(props: CopilotAIMessageProps) {
         <div className="inline-block">
           <div className="ws-divider my-1 mx-1.25" />
           <div className="flex items-center">
+            {message.usedPersonalOpenAiKey && (
+              <Tooltip message="This answer used your personal OpenAI key">
+                <span className="p-1.25">
+                  <span className="sr-only">Billed to your OpenAI key</span>
+                  <Icon id="key-icon" className="size-3.5" />
+                </span>
+              </Tooltip>
+            )}
             <Tooltip message="Copy message text">
               <button
                 onClick={() => {

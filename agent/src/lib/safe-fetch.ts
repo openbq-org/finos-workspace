@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises";
-import { BlockList, isIP } from "node:net";
+import { BlockList, isIP, type LookupFunction } from "node:net";
+import { Agent, type Dispatcher } from "undici";
 
 export const MAX_REDIRECTS = 3;
 export const DEFAULT_MAX_BYTES = 25 * 1024 * 1024;
@@ -46,6 +47,7 @@ function isInternalName(hostname: string): boolean {
 interface FetchPolicy {
   workspace?: { publicUrl: string; internalUrl: string; origin: string };
   resolve?: (hostname: string) => Promise<string[]>;
+  connect?: (address: string) => Dispatcher;
 }
 
 let policy: FetchPolicy = {};
@@ -100,20 +102,28 @@ async function publicAddresses(url: URL): Promise<string[] | null> {
   return addresses;
 }
 
+export function pinnedLookup(address: string): LookupFunction {
+  const family = isIP(address);
+  return (_hostname, options, callback) => {
+    if (options.all) callback(null, [{ address, family }]);
+    else callback(null, address, family);
+  };
+}
+
+function pinnedAgent(address: string): Dispatcher {
+  return new Agent({ connect: { lookup: pinnedLookup(address) } });
+}
+
 async function fetchPinned(url: URL, addresses: string[], init: RequestInit): Promise<Response> {
   let failure: unknown;
   for (const address of addresses) {
-    const target = new URL(url.href);
-    target.hostname = address.includes(":") ? `[${address}]` : address;
-    const headers = new Headers(init.headers);
-    headers.set("Host", url.host);
+    const dispatcher = (policy.connect ?? pinnedAgent)(address);
     try {
-      return await fetch(target.href, {
-        ...init,
-        headers,
-        ...(url.protocol === "https:" ? { tls: { serverName: url.hostname } } : {}),
-      } as RequestInit);
+      const response = await fetch(url.href, { ...init, dispatcher } as RequestInit);
+      dispatcher.close().catch(() => {});
+      return response;
     } catch (error) {
+      dispatcher.destroy().catch(() => {});
       failure = error;
     }
   }

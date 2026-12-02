@@ -79,7 +79,7 @@ describe("splitContext", () => {
     ];
     const out = splitContext(ctx);
     expect(out.textBlocks).toEqual([
-      { name: "Note", description: "Hello there", text: "Hello there" },
+      { name: "Note", text: "Hello there" },
     ]);
   });
 
@@ -99,6 +99,13 @@ describe("splitContext", () => {
     expect(out.textBlocks[0].text).toBe("short text");
   });
 
+  it("keeps multiple tables with the same normalized name individually queryable", () => {
+    const out = splitContext(["Sales", "Sales", "Sales 2", "Sales"].map((name, i) => ({
+      name, data: { items: [{ content: JSON.stringify([{ i }]) }] },
+    })));
+    expect(out.tables.map((table) => table.name)).toEqual(["ctx_sales", "ctx_sales_2", "ctx_sales_2_2", "ctx_sales_3"]);
+  });
+
   it("truncates oversized text blocks with a marker", () => {
     const big = "x".repeat(CONTEXT_TEXT_BLOCK_MAX_CHARS + 500);
     const ctx = [{ name: "n", data: { items: [{ content: big }] } }];
@@ -113,6 +120,7 @@ describe("splitContext", () => {
     const big = "y".repeat(CONTEXT_TEXT_BLOCK_MAX_CHARS + 100);
     const out = splitContext([{ name: "n", description: big }]);
     expect(out.textBlocks[0].text).toContain("[…truncated, original");
+    expect(out.textBlocks[0].description).toBeUndefined();
   });
 
   it("does not truncate structured tables larger than the cap", () => {

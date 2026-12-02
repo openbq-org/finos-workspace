@@ -16,6 +16,7 @@ export interface McpToolEntry {
   serverToolName?: string;
   sanitizedName: string;
   description: string;
+  direct?: boolean;
 }
 
 export function linkedToolName(
@@ -59,7 +60,7 @@ function isOffered(agentTool: AgentTool): boolean {
   return !endsWithCanonical(agentTool.name, AGENT_OWNED_WORKSPACE_TOOLS);
 }
 
-export function makeMcpTools(agentTools: AgentTool[]): McpToolsResult {
+export function makeMcpTools(agentTools: AgentTool[], directUrl?: string): McpToolsResult {
   const toolSet: ToolSet = {};
   const entries: McpToolEntry[] = [];
   const usedNames = new Set<string>();
@@ -89,17 +90,21 @@ export function makeMcpTools(agentTools: AgentTool[]): McpToolsResult {
       ...(agentTool.tool_name ? { serverToolName: agentTool.tool_name } : {}),
       sanitizedName: sanitized,
       description,
+      ...(!isWidgetData && directUrl && agentTool.server_id !== WORKSPACE_SERVER_ID && agentTool.url === directUrl
+        ? { direct: true }
+        : {}),
     };
     entries.push(entry);
     if (isWidgetData) widgetDataEntry = entry;
   }
 
   const mcpToolNames = new Set(entries.map((e) => e.sanitizedName));
+  const roundTripNames = new Set(entries.filter((e) => !e.direct).map((e) => e.sanitizedName));
 
   const stopCondition: StopCondition<ToolSet> = ({ steps }) => {
     const lastStep = steps.at(-1);
     if (!lastStep) return false;
-    return lastStep.toolCalls.some((tc) => mcpToolNames.has(tc.toolName));
+    return lastStep.toolCalls.some((tc) => roundTripNames.has(tc.toolName));
   };
 
   return {

@@ -32,7 +32,7 @@ tbody tr:nth-child(even){background:#2A2A31}
 }
 `.trim();
 
-export function renderHtmlTable(rows: Record<string, unknown>[]): string {
+export function renderHtmlTable(rows: Record<string, unknown>[], caption?: string): string {
   const columns: string[] = [];
   for (const row of rows) {
     for (const key of Object.keys(row)) if (!columns.includes(key)) columns.push(key);
@@ -59,7 +59,8 @@ export function renderHtmlTable(rows: Record<string, unknown>[]): string {
     .join("");
   return (
     `<!doctype html><html><head><meta charset="utf-8"><style>${STYLE}</style></head>` +
-    `<body><div class="wrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></body></html>`
+    `<body><div class="wrap"><table>${caption ? `<caption>${escapeHtml(caption)}</caption>` : ""}` +
+    `<thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></body></html>`
   );
 }
 
@@ -67,12 +68,13 @@ export function htmlTableArtifact(
   name: string,
   description: string,
   rows: Record<string, unknown>[],
+  caption?: string,
 ): HtmlArtifact {
   return {
     type: "html",
     uuid: crypto.randomUUID(),
     name,
     description,
-    content: renderHtmlTable(rows),
+    content: renderHtmlTable(rows, caption),
   };
 }

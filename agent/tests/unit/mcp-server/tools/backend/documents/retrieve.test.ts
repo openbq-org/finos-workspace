@@ -1,6 +1,7 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import { expect } from "expect";
 import { MockEmbeddingModelV3 } from "ai/test";
+import { modelProfile } from "../../../../../../mcp-server/src/tools/backend/documents/document-index.ts";
 import {
   embedChunks,
   retrieve,
@@ -126,4 +127,72 @@ describe("retrieve — cosine ranking", () => {
     const hits = await retrieve("never-seen", "x", { topK: 5 });
     expect(hits).toEqual([]);
   });
+});
+
+it("combines matching page images and passages, then uses the reranker's order and scores", async () => {
+  const env = { ...process.env };
+  const fetch = globalThis.fetch;
+  try {
+    const model = "nvidia:synthetic/multimodal";
+    process.env.AGENT_EMBED_MODEL = model;
+    process.env.AGENT_IMAGE_EMBED_MODEL = model;
+    process.env.NVIDIA_API_KEY = "test-only";
+    delete process.env.AGENT_RERANK_MODEL;
+    _setEmbeddingModelForTest(makeMock({ costs: [1, 0] }));
+    const chunks = [
+      { id: "file:0", docId: "file", index: 0, page: 1, text: "Budget", tokens: 1 },
+      { id: "file:1", docId: "file", index: 1, page: 13, text: "East cost chart", tokens: 3, kind: "visual" as const },
+    ];
+    await upsertDocument("scope", {
+      id: "file", name: "costs.pdf", format: "pdf", ingestedAt: Date.now(), chunks, embeddings: [[1, 0], [0.1, 1]],
+      imageEmbeddingProfile: modelProfile(model), pageEmbeddings: [{ page: 13, context: "Figure 2", embedding: [1, 0] }],
+    });
+    const fused = await retrieve("scope", "costs", { topK: 2 });
+    expect(fused.map(h => h.chunk.page)).toEqual([13, 1]);
+    process.env.AGENT_RERANK_MODEL = "nvidia:synthetic/reranker";
+    globalThis.fetch = async (_url, init) => {
+      expect(JSON.parse(String(init?.body)).passages).toEqual([{ text: "East cost chart" }, { text: "Budget" }]);
+      return Response.json({ rankings: [{ index: 1, logit: -1 }, { index: 0, logit: -3 }] });
+    };
+    const ranked = await retrieve("scope", "costs", { topK: 1 });
+    expect(ranked.map(h => [h.chunk.page, h.score])).toEqual([[1, -1]]);
+  } finally {
+    for (const key of ["AGENT_EMBED_MODEL", "AGENT_IMAGE_EMBED_MODEL", "NVIDIA_API_KEY", "AGENT_RERANK_MODEL"]) {
+      if (env[key] === undefined) delete process.env[key];
+      else process.env[key] = env[key];
+    }
+    globalThis.fetch = fetch;
+  }
+});
+
+it("retrieves a scan by pixels alone and preserves its visual rank without text to rerank", async () => {
+  const saved = { ...process.env };
+  const fetch = globalThis.fetch;
+  try {
+    const model = "nvidia:synthetic/image-encoder";
+    process.env.AGENT_IMAGE_EMBED_MODEL = model;
+    process.env.AGENT_RERANK_MODEL = "nvidia:synthetic/reranker";
+    process.env.NVIDIA_API_KEY = "test-only";
+    const requests: string[] = [];
+    globalThis.fetch = async (url, init) => {
+      requests.push(String(url));
+      expect(JSON.parse(String(init?.body))).toMatchObject({ model: "synthetic/image-encoder", input_type: "query" });
+      return Response.json({ data: [{ embedding: [0, 1] }] });
+    };
+    await upsertDocument("scan-search", {
+      id: "scan", name: "plots.pdf", format: "pdf", chunks: [], embeddings: [], ingestedAt: Date.now(),
+      imageEmbeddingProfile: modelProfile(model),
+      pageEmbeddings: [{ page: 1, context: "", embedding: [1, 0] }, { page: 15, context: "", embedding: [0, 1] }],
+    });
+    const [match] = await retrieve("scan-search", "scatterplot", { topK: 1 });
+    expect(match.chunk.page).toBe(15);
+    expect(match.chunk.text).toContain("No transcribed text");
+    expect(requests).toEqual(["https://integrate.api.nvidia.com/v1/embeddings"]);
+  } finally {
+    for (const key of ["AGENT_IMAGE_EMBED_MODEL", "AGENT_RERANK_MODEL", "NVIDIA_API_KEY"]) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    globalThis.fetch = fetch;
+  }
 });

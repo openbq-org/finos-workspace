@@ -46,13 +46,38 @@ describe("buildSystemPrompt — what an administrator switched off for the user"
     expect(out).toContain("do not try to get around it");
   });
 
-  it("tells it what is left when only one is off", () => {
+  it("describes a restriction without promising that the other tool was offered", () => {
     const search = buildSystemPrompt(req(), { ...withTools(), disabledCapabilities: ["SEARCH_WEB"] });
     expect(search).toContain("switched off searching the web for this user");
-    expect(search).toContain("can still read a page whose address the user gives you");
+    expect(search).not.toContain("can still read");
     const fetch = buildSystemPrompt(req(), { ...withTools(), disabledCapabilities: ["FETCH_FROM_WEB"] });
     expect(fetch).toContain("switched off reading pages from the web for this user");
-    expect(fetch).toContain("can still search the web");
+    expect(fetch).not.toContain("can still search");
+  });
+});
+
+describe("buildSystemPrompt — Web Search switched off in the chat", () => {
+  it("tells the model to say so at once instead of looking for another way", () => {
+    const out = buildSystemPrompt(req(), { ...withTools(), webSearch: "off" });
+    expect(out).toContain("WEB SEARCH IS OFF");
+    expect(out).toContain("do not look for tools and do not fetch pages");
+    expect(out).toContain("turn it on in the chat's settings");
+  });
+
+  it("says nothing when it is on, and leaves the administrator's wording when search is off for the user anyway", () => {
+    expect(buildSystemPrompt(req(), withTools())).not.toContain("WEB SEARCH IS OFF");
+    const both = buildSystemPrompt(req(), { ...withTools(), webSearch: "off", disabledCapabilities: ["SEARCH_WEB"] });
+    expect(both).toContain("your administrator has switched off searching the web");
+    expect(both).not.toContain("WEB SEARCH IS OFF");
+  });
+});
+
+describe("buildSystemPrompt — web search failed earlier in the answer", () => {
+  it("tells the model the tool is gone and to say so instead of retrying another way", () => {
+    const out = buildSystemPrompt(req(), { ...withTools(), webSearch: "failed" });
+    expect(out).toContain("WEB SEARCH FAILED");
+    expect(out).toContain("do not fetch pages to make up for it");
+    expect(out).not.toContain("WEB SEARCH IS OFF");
   });
 });
 
@@ -91,7 +116,7 @@ describe("buildSystemPrompt — base content", () => {
     const out = buildSystemPrompt(req(), withTools());
     expect(out).toContain("recall_conversation");
     expect(out).toContain("search_widgets, then get_widget_data");
-    expect(out).toContain("query_documents");
+    expect(out).not.toContain("query_documents");
     expect(out).toContain("MORE TOOLS");
   });
 
@@ -182,11 +207,24 @@ describe("buildSystemPrompt — base content", () => {
     expect(out).toContain("do not substitute a related widget");
   });
 
-  it("tells the model that a PDF or DOCX is read with query_documents, with the page", () => {
-    const out = buildSystemPrompt(req());
-    expect(out).toContain("A PDF or DOCX comes back as a note that it is loaded for searching");
-    expect(out).toContain("say the page");
-    expect(out).toContain("never guess what is in it");
+  it("describes document and web actions using only tools actually registered for the request", () => {
+    const names = ["query_documents", "list_documents", "web_search", "fetch_webpage", "inspect_webpage"];
+    for (let mask = 0; mask < 2 ** names.length; mask++) {
+      const offered = names.filter((_, i) => mask & (1 << i));
+      const tools = offered.map((name) => ({ name: `Server_${name}`, server_id: "server", url: "u" }));
+      const request = req({
+        documents: [{ id: "one", name: "one.pdf", format: "pdf", url: "https://example.test/one.pdf" }],
+        widgets: { primary: [w({ name: "two.docx", widget_id: "file-two", uuid: undefined })] },
+      });
+      const out = buildSystemPrompt(request, withTools(["web", "documents"], tools));
+      for (const name of names) {
+        expect(out.includes(name)).toBe(offered.includes(name));
+        if (offered.includes(name)) expect(out).toContain(`Server_${name}`);
+      }
+      expect(out).toContain("[uuid: file-two]: [FILE: docx]");
+      expect(out).toContain("one.pdf");
+      expect(out).not.toContain("example.test");
+    }
   });
 
   it("keeps internal identifiers out of final answers", () => {
@@ -292,6 +330,18 @@ describe("buildSystemPrompt — widget sections", () => {
     );
     expect(out).toContain("ticker:string=REQUIRED");
     expect(out).toContain("limit:number=5");
+  });
+
+  it("keeps large parameter values and excess dashboard descriptions out of the system prompt", () => {
+    const widget = w({
+      description: "large description ".repeat(300),
+      params: [{ name: "selection", type: "string", description: "", current_value: ["raw widget state".repeat(5_000)] }],
+    });
+    const out = buildSystemPrompt(req({ widgets: { primary: Array(60).fill(widget) } }));
+    expect(out).toContain("selection:string=[value omitted for size]");
+    expect(out).not.toContain("raw widget state");
+    expect(out).toContain("use search_widgets for other widgets");
+    expect(out.length).toBeLessThan(buildSystemPrompt(req()).length + 13_000);
   });
 
   it("tags file widgets with their extension", () => {
@@ -421,8 +471,11 @@ describe("buildSystemPrompt — tool groups", () => {
 
     const on = buildSystemPrompt(req(), withTools(["sql"]));
     expect(on).toContain("SQL TOOLS:");
-    expect(on).toContain("create_artifact renders a table inline");
-    expect(on).toContain("no chart artifact");
+    expect(on).toContain("prefer a suitable offered table component of the `components` group");
+    expect(on).toContain("Use create_artifact for static HTML or when no offered table component fits");
+    expect(on).toContain("create_artifact renders an inline HTML table of up to 500 rows");
+    expect(on).toContain("Prefer a suitable offered chart component of the `components` group unless the user requests HTML/SVG");
+    expect(on).not.toContain("no chart artifact");
     expect(on).toContain("create_html_artifact");
     expect(on).toContain("never invent trend columns from a snapshot table");
     expect(on).toContain("a widget id or name is not a table until get_widget_data has fetched it");
@@ -434,7 +487,7 @@ describe("buildSystemPrompt — tool groups", () => {
     expect(on).toContain("not in the same batch as the get_widget_data");
     expect(on).toContain("Pass exactly ONE source");
     expect(on).toContain("Call it once per artifact");
-    expect(on).toContain("instead of writing Markdown or CSV rows");
+    expect(on).toContain("identify any preview as such");
     expect(on).toContain("define it in the same SQL");
   });
 
@@ -447,7 +500,8 @@ describe("buildSystemPrompt — tool groups", () => {
     expect(on).toContain("update_widget_in_dashboard");
     expect(on).toContain("operation 'create'");
     expect(on).toContain("add_widget_to_dashboard adds a connected/catalog widget to the current tab");
-    expect(on).toContain("add_generative_widget creates inline note/table/chart/html content");
+    expect(on).toContain("add_generative_widget creates inline note or html content");
+    expect(on).toContain("a plugin component goes on the dashboard through show_plugin_artifact with add_to_dashboard");
     expect(on).toContain("get_params_options when needed");
     expect(on).toContain("Omit optional IDs you have no concrete value for");
     expect(on).toContain("update only widgets that actually expose the parameter");
@@ -464,7 +518,7 @@ describe("buildSystemPrompt — tool groups", () => {
 
     const on = buildSystemPrompt(req(), withTools(["documents", "render", "planning"], tools));
     expect(on).toContain("Every passage it returns is tagged with its page");
-    expect(on).toContain("one-off layout");
+    expect(on).toContain("no offered chart component supports the request");
     expect(on).toContain("One workflow-level plan, not repeated planning between routine tool calls");
   });
 

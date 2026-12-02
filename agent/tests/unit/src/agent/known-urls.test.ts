@@ -134,6 +134,7 @@ describe("addressesGiven", () => {
       human("hello"),
       ai(`Here you go: ${SECRET_URL}`),
       mcp("mermaid_diagram", SECRET_URL),
+      mcp("inspect_webpage", SECRET_URL, { parameters: { view: "visual" } }),
       toolResult("update_widget_in_dashboard", undefined, SECRET_URL),
       toolResult("get_params_options", undefined, "ok", { query: SECRET_URL }),
     ]);

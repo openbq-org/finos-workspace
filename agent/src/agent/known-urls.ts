@@ -101,6 +101,10 @@ function isReadingResult(message: ToolMessage): boolean {
   if (READING_FUNCTIONS.has(message.function)) return true;
   if (message.function !== "execute_agent_tool") return false;
   const tool = message.input_arguments?.tool_name;
+  if (isTool(tool, "inspect_webpage")) {
+    const params = message.input_arguments.parameters;
+    if (message.input_arguments.view === "visual" || (params && typeof params === "object" && "view" in params && params.view === "visual")) return false;
+  }
   return READING_TOOLS.some((canonical) => isTool(tool, canonical));
 }
 

@@ -31,6 +31,19 @@ beforeEach(() => {
 });
 
 describe("running a tool of the FINOS Workspace", () => {
+  it("skips the browser command if the turn stops during preparation", async () => {
+    const controller = new AbortController();
+    vi.mocked(prepareWorkspaceToolCall).mockImplementation(async () => {
+      controller.abort();
+      return { command: { command: "update_widget" }, result: null };
+    });
+    const { result } = renderHook(() => useWorkspaceToolExecutor());
+    await expect(
+      result.current("Workspace_update_widget", {}, controller.signal),
+    ).rejects.toHaveProperty("name", "AbortError");
+    expect(runCommand).not.toHaveBeenCalled();
+  });
+
   it("runs the command the FINOS Workspace says the call is, and hands the agent what it came to", async () => {
     const command = { command: "get_widget_data", request_id: null, data_sources: [] };
     const outcome = {
@@ -46,11 +59,15 @@ describe("running a tool of the FINOS Workspace", () => {
       run("Workspace_get_widget_data", { origin: "Options", widget_id: "chain" }),
     );
 
-    expect(prepareWorkspaceToolCall).toHaveBeenCalledWith("get_widget_data", {
-      origin: "Options",
-      widget_id: "chain",
-    });
-    expect(runCommand).toHaveBeenCalledWith(command);
+    expect(prepareWorkspaceToolCall).toHaveBeenCalledWith(
+      "get_widget_data",
+      {
+        origin: "Options",
+        widget_id: "chain",
+      },
+      undefined,
+    );
+    expect(runCommand).toHaveBeenCalledWith(command, undefined, undefined);
     expect(result).toEqual(outcome);
   });
 
@@ -63,7 +80,7 @@ describe("running a tool of the FINOS Workspace", () => {
 
     await run("Workspace_read_widget");
 
-    expect(prepareWorkspaceToolCall).toHaveBeenCalledWith("read_widget", {});
+    expect(prepareWorkspaceToolCall).toHaveBeenCalledWith("read_widget", {}, undefined);
   });
 
   it("hands the agent the FINOS Workspace's answer, and runs nothing, for a call that is not valid", async () => {

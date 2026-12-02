@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import CopilotFooter from "~/components/AI/CopilotFooter";
 import {
-  StreamingStatus,
   useLocalCommand,
   useShallowStreamingStore,
 } from "~/components/AI/hooks/useStreaming";
@@ -16,10 +15,6 @@ vi.mock("~/lib/contexts/CopilotChatContext", () => ({
 
 vi.mock("~/components/AI/hooks/useStreaming", () => ({
   useShallowStreamingStore: vi.fn(),
-  StreamingStatus: {
-    READY: { streamingStatus: "streaming-ready" },
-    STOPPED: { streamingStatus: "streaming-stopped" },
-  },
   useLocalCommand: vi.fn(() => ""),
 }));
 
@@ -77,6 +72,7 @@ vi.mock("~/components/General/UploadedFile", () => ({
 
 describe("CopilotFooter", () => {
   const mockHandleSubmit = vi.fn();
+  const mockStopSubmit = vi.fn();
   const mockDispatch = vi.fn();
 
   beforeEach(() => {
@@ -84,6 +80,7 @@ describe("CopilotFooter", () => {
 
     (useCopilotContext as Mock).mockReturnValue({
       handleSubmitRef: { current: mockHandleSubmit },
+      stopSubmitRef: { current: mockStopSubmit },
     });
 
     (useShallowStreamingStore as Mock).mockImplementation((selector) => {
@@ -104,7 +101,8 @@ describe("CopilotFooter", () => {
             "file-upload": true,
           },
         },
-        selectedModelByAgent: {},
+        getCurrentChat: () => ({ uuid: "chat" }),
+        getSelectedModelForAgent: vi.fn(),
         setSelectedModelForAgent: vi.fn(),
       });
     });
@@ -154,7 +152,8 @@ describe("CopilotFooter", () => {
             id: "default-copilot",
             features: { "file-upload": true, "speech-to-text": true },
           },
-          selectedModelByAgent: {},
+          getCurrentChat: () => ({ uuid: "chat" }),
+          getSelectedModelForAgent: vi.fn(),
           setSelectedModelForAgent: vi.fn(),
         }),
       );
@@ -307,7 +306,8 @@ describe("CopilotFooter", () => {
               "file-upload": false,
             },
           },
-          selectedModelByAgent: {},
+          getCurrentChat: () => ({ uuid: "chat" }),
+          getSelectedModelForAgent: vi.fn(),
           setSelectedModelForAgent: vi.fn(),
         });
       });
@@ -439,10 +439,10 @@ describe("CopilotFooter", () => {
   });
 
   describe("loading state", () => {
-    it("dispatches STOPPED status when clicking send while loading", async () => {
+    it("stops the running response even when the query limit has been reached", () => {
       (useShallowStreamingStore as Mock).mockImplementation((selector) => {
         return selector({
-          limitReached: false,
+          limitReached: true,
           loading: true,
           files: [],
           dispatch: mockDispatch,
@@ -452,11 +452,9 @@ describe("CopilotFooter", () => {
 
       render(<CopilotFooter />);
 
-      const sendButton = document.getElementById("send-copilot-message");
-      if (sendButton) {
-        fireEvent.click(sendButton);
-        expect(mockDispatch).toHaveBeenCalledWith(StreamingStatus.STOPPED);
-      }
+      fireEvent.click(screen.getByRole("button", { name: "Stop response" }));
+      expect(mockStopSubmit).toHaveBeenCalledOnce();
+      expect(mockHandleSubmit).not.toHaveBeenCalled();
     });
   });
 
@@ -465,6 +463,7 @@ describe("CopilotFooter", () => {
       (useShallowCopilotStore as Mock).mockImplementation((selector) => {
         return selector({
           selectedCopilot: null,
+          getCurrentChat: () => ({ uuid: "chat" }),
         });
       });
 

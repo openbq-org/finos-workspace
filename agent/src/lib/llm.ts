@@ -1,25 +1,30 @@
-import { generateText } from "ai";
+import { generateText, type LanguageModel } from "ai";
 import { PROVIDER_OPTIONS, resolveModel } from "./providers.ts";
 import { aiTelemetry } from "./telemetry.ts";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 
+export interface SingleShotModel {
+  model?: string;
+  resolvedModel?: LanguageModel;
+  personalOpenAiKey?: string;
+  onUsage?: (usage: { inputTokens: number; outputTokens: number; totalTokens: number }) => void;
+}
+
 export async function singleShotLlm(
   prompt: string,
-  opts?: {
-    model?: string;
+  opts?: SingleShotModel & {
     maxTokens?: number;
     temperature?: number;
     timeoutMs?: number;
     functionId?: string;
-    onUsage?: (usage: { inputTokens: number; outputTokens: number; totalTokens: number }) => void;
   },
 ): Promise<string> {
   const modelId = opts?.model || process.env.DEFAULT_MODEL;
   if (!modelId) {
     throw new Error("No model configured: set DEFAULT_MODEL.");
   }
-  const model = resolveModel(modelId);
+  const model = opts?.resolvedModel ?? resolveModel(modelId, opts?.personalOpenAiKey);
   const result = await generateText({
     model,
     messages: [{ role: "user", content: prompt }],

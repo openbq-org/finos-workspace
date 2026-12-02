@@ -114,12 +114,12 @@ describe("requests of a turn", () => {
 describe("turns", () => {
   it("knows a turn that began, until it ends", async () => {
     const limits = limitsWith({ maxConcurrent: 1 });
-    expect(await limits.inTurn("alice:chat-1")).toBe(false);
+    expect(await limits.turnBilling("alice:chat-1")).toBeNull();
     await limits.startTurn("alice:chat-1");
-    expect(await limits.inTurn("alice:chat-1")).toBe(true);
-    expect(await limits.inTurn("bob:chat-1")).toBe(false);
+    expect(await limits.turnBilling("alice:chat-1")).toBe("workspace");
+    expect(await limits.turnBilling("bob:chat-1")).toBeNull();
     await limits.endTurn("alice:chat-1");
-    expect(await limits.inTurn("alice:chat-1")).toBe(false);
+    expect(await limits.turnBilling("alice:chat-1")).toBeNull();
   });
 
   it("forgets a turn that was left waiting for too long", async () => {
@@ -127,9 +127,9 @@ describe("turns", () => {
     const limits = limitsWith({ maxConcurrent: 1, turnSeconds: 600 }, () => now);
     await limits.startTurn("alice:chat-1");
     now += 599_000;
-    expect(await limits.inTurn("alice:chat-1")).toBe(true);
+    expect(await limits.turnBilling("alice:chat-1")).toBe("workspace");
     now += 2_000;
-    expect(await limits.inTurn("alice:chat-1")).toBe(false);
+    expect(await limits.turnBilling("alice:chat-1")).toBeNull();
   });
 
   it("starting a turn again starts its time again", async () => {
@@ -139,7 +139,7 @@ describe("turns", () => {
     now += 8_000;
     await limits.startTurn("k");
     now += 8_000;
-    expect(await limits.inTurn("k")).toBe(true);
+    expect(await limits.turnBilling("k")).toBe("workspace");
   });
 });
 

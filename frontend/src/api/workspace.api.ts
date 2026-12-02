@@ -501,6 +501,7 @@ function updateWidgetState(widget: WidgetT, config: WidgetConfig): WidgetT {
       `ui_args were not applied: ${ui.problems.join("; ")}. Call get_widget_schema for the widget's ui_args_schema.`,
     );
 
+  const storedPlugin = widget.storage?.plugin as PluginInstanceStorage | undefined;
   return {
     ...widget,
     storage: {
@@ -510,11 +511,11 @@ function updateWidgetState(widget: WidgetT, config: WidgetConfig): WidgetT {
         ...(widget.storage?.params ?? {}),
         ...newParams,
       },
-      ...(ui.config
+      ...(ui.config && Object.keys(ui.config).length > 0
         ? {
             plugin: {
-              ...(widget.storage?.plugin as Record<string, unknown> | undefined),
-              config: ui.config,
+              ...storedPlugin,
+              config: { ...storedPlugin?.config, ...ui.config },
             },
           }
         : {}),

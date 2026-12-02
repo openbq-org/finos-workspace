@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import {
   type AIMessage,
+  type Chat,
   type Copilot,
   type CopilotDataT,
   type CopilotWidget,
@@ -44,9 +45,13 @@ export function useGetFinalMessagesAndWidgets() {
   const processMentions = useMentions()?.processMentions;
 
   const getFinalMessagesAndWidgets = useCallback(
-    async (targetAgent?: Copilot) => {
-      const { allDashboardWidgets } = getCopilotWidgets(targetAgent) || {};
-      const { messages: chatMessages } = getCurrentChat();
+    async (
+      targetAgent?: Copilot,
+      chat: Chat = getCurrentChat(),
+      allDashboardWidgets = getCopilotWidgets(targetAgent)?.allDashboardWidgets,
+      renewLinks: "all" | "current" | "none" = "all",
+    ) => {
+      const { uuid: chatUuid, messages: chatMessages } = chat;
       const unreachableUuids = new Set<string>();
       let mentionWidgets = [] as CopilotWidget[];
       const messagesToRemove = new Set<number>();
@@ -81,7 +86,7 @@ export function useGetFinalMessagesAndWidgets() {
                     dataUrlItem.expiration <= Date.now() + BUFFER
                   ) {
                     try {
-                      const newData = await getWidgetData([dataSource]);
+                      const newData = await getWidgetData([dataSource], chatUuid);
                       message.data[i] = newData[0] as CopilotDataT;
                     } catch (error) {
                       console.error(
@@ -156,7 +161,9 @@ export function useGetFinalMessagesAndWidgets() {
         }
         return message;
       };
-      const processToolMessage = async (message: ToolMessage) => {
+      const history = chatMessages.filter((message) => message.role !== "system");
+      const lastQuestion = history.findLastIndex((message) => message.role === "human");
+      const processToolMessage = async (message: ToolMessage, index: number) => {
         if (!AVAILABLE_FUNCTIONS.includes(message.function)) {
           messagesToRemove.add(message.timestamp);
           return null;
@@ -171,7 +178,11 @@ export function useGetFinalMessagesAndWidgets() {
             if (!allDashboardWidgets?.some((dW) => dW?.uuid === uuid))
               unreachableUuids.add(uuid);
           }
-          await renewExpiredDataSources(message);
+          if (
+            renewLinks === "all" ||
+            (renewLinks === "current" && index > lastQuestion)
+          )
+            await renewExpiredDataSources(message);
           return {
             role: "tool",
             function: message.function,
@@ -198,17 +209,16 @@ export function useGetFinalMessagesAndWidgets() {
 
       const finalMessages = (
         await Promise.all(
-          chatMessages
-            .filter((message) => message.role !== "system")
-            .map(async (message, index, arr) => {
-              if (message.role === "human") return processHumanMessage(message);
-              if (message.role === "ai") {
-                const nextMessage = arr[index + 1];
-                return processAiMessage(message, nextMessage);
-              }
-              if (message.role === "tool") return await processToolMessage(message);
-              return null;
-            }),
+          history.map(async (message, index, arr) => {
+            if (message.role === "human") return processHumanMessage(message);
+            if (message.role === "ai") {
+              const nextMessage = arr[index + 1];
+              return processAiMessage(message, nextMessage);
+            }
+            if (message.role === "tool")
+              return await processToolMessage(message, index);
+            return null;
+          }),
         )
       ).filter(Boolean) as Message[];
 
@@ -226,7 +236,7 @@ export function useGetFinalMessagesAndWidgets() {
         if (copilotWidget) widgetsFromOtherDashboards.push(copilotWidget);
       }
 
-      removeMessages(Array.from(messagesToRemove));
+      if (messagesToRemove.size) removeMessages(Array.from(messagesToRemove), chatUuid);
       const finalDashboardWidgets = [
         ...(allDashboardWidgets || []),
         ...widgetsFromOtherDashboards,

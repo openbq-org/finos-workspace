@@ -1,14 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import useQueriesLeft, {
   QueryLimitReached,
 } from "~/components/AI/hooks/useQueriesLeft";
-import { useStreamingStore } from "~/components/AI/hooks/useStreaming";
+import { getChatStreamingState } from "~/components/AI/hooks/useStreaming";
 import { type Usage, useAccessStore } from "~/lib/state/access";
 import { useCopilotStore } from "~/lib/state/copilot";
 import { useCopilotAccessStore } from "~/lib/state/copilotAccess";
+
+const { builtin } = vi.hoisted(() => ({ builtin: vi.fn() }));
+vi.mock("~/components/AI/hooks/useBuiltinAgentDescriptor", () => ({
+  useBuiltinAgentDescriptor: builtin,
+}));
 
 const usage = (overrides: Partial<Usage> = {}): Usage => ({
   number_copilot_calls_day_count: 10,
@@ -33,11 +38,78 @@ function renderQueriesLeft(hasOpenaiKey = false) {
 }
 
 describe("useQueriesLeft", () => {
-  it("has no limit to report once the user saved their own OpenAI key", () => {
+  beforeEach(() => {
+    builtin.mockReset();
+    useCopilotStore.setState({
+      selectedCopilot: {
+        id: "default-copilot",
+        name: "Agent",
+        description: "",
+        endpoints: {},
+      },
+    });
+  });
+
+  it.each([
+    ["openai:gpt", ["openai:"], true, null],
+    ["nvidia:example", ["openai:"], false, 0],
+    ["openai:gpt", [], false, 0],
+  ] as const)("uses the saved key only for supported models (%s, %j)", (model, prefixes, personal, left) => {
+    builtin.mockReturnValue({
+      features: { model: { default: model } },
+      personal_model_prefixes: prefixes,
+    });
     useAccessStore.setState({ usage: usage({ copilot_calls_limit: 0 }) });
-
     const { result } = renderQueriesLeft(true);
+    expect(result.current.personal).toBe(personal);
+    expect(result.current.queriesLeft).toBe(left);
+  });
 
+  it("updates billing when switching between chats with different models", () => {
+    builtin.mockReturnValue({
+      features: { model: { default: "openai:gpt" } },
+      personal_model_prefixes: ["openai:"],
+    });
+    useCopilotStore.setState({
+      selectedCopilot: {
+        id: "default-copilot",
+        name: "Agent",
+        description: "",
+        endpoints: {},
+        features: {
+          model: {
+            label: "Model",
+            type: "select",
+            default: "openai:gpt",
+            options: [
+              { label: "OpenAI", value: "openai:gpt" },
+              { label: "NVIDIA", value: "nvidia:example" },
+            ],
+          },
+        },
+      },
+      customFeatureStates: { model: "nvidia:example" },
+      chats: [
+        {
+          uuid: "one",
+          createdAt: 1,
+          label: "One",
+          messages: [],
+          selectedModelByAgent: { "default-copilot": "openai:gpt" },
+        },
+        { uuid: "two", createdAt: 2, label: "Two", messages: [] },
+      ],
+      currentChat: 2,
+    });
+    useCopilotAccessStore.setState({
+      access: { models: [{ agent_id: "default_agent", model_id: "*" }], mcp: [] },
+    });
+    useAccessStore.setState({ usage: usage({ copilot_calls_limit: 0 }) });
+    const { result } = renderQueriesLeft(true);
+    expect(result.current.personal).toBe(false);
+    expect(result.current.queriesLeft).toBe(0);
+    act(() => useCopilotStore.getState().setCurrentChat(1));
+    expect(result.current.personal).toBe(true);
     expect(result.current.queriesLeft).toBeNull();
   });
 
@@ -139,7 +211,7 @@ describe("QueryLimitReached", () => {
   }
 
   beforeEach(() => {
-    useStreamingStore.setState({ limitReached: true });
+    getChatStreamingState().dispatch({ limitReached: true });
     useCopilotStore.setState({
       selectedCopilot: { id: "default-copilot", name: "Agent" } as never,
       showWelcome: false,

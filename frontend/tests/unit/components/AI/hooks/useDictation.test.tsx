@@ -187,4 +187,17 @@ describe("useDictation", () => {
     expect(stopTrack).toHaveBeenCalled();
     expect(sent).toHaveLength(0);
   });
+
+  it("releases the microphone when the chat changes during the permission prompt", async () => {
+    const stream = { getTracks: () => [{ stop: stopTrack }] };
+    const permission = Promise.withResolvers<typeof stream>();
+    getUserMedia.mockReturnValueOnce(permission.promise);
+    const { result, unmount } = renderHook(() => useDictation(agent, vi.fn()));
+    const starting = result.current.start();
+    unmount();
+    permission.resolve(stream);
+    await starting;
+    expect(stopTrack).toHaveBeenCalledOnce();
+    expect(sent).toHaveLength(0);
+  });
 });

@@ -1,34 +1,48 @@
 ---
-title: Switch on the search of documents
+title: Configure search and vision models
 sidebar_position: 9
 ---
 
 import { EnvDefault } from "@site/src/components/Reference/config";
 
-# Switch on the search of documents
+# Configure search and vision models
 
-The Agent cannot read a PDF or a Word document as text that it is given directly. It searches such a document: the MCP server that serves the agent's tools splits the file into passages, turns each passage into numbers with an embedding model, and finds the passages that match a question. Each hit carries its page, so that an answer can point to the page. Searching is off until you name an embedding model. This guide switches it on and checks it.
+The chat model answers the user. Separate models can read figures, find passages and rank search results. The agent uses these settings to search widgets and earlier conversation entries. Its MCP server uses them to search attachments, web results and passages in a fetched page.
 
-## Choose an embedding model
+## Choose the models
 
-Write the model as `<provider>:<model>` and put it in `AGENT_EMBED_MODEL`, in the environment of the agent's MCP server, the service that the deployment runs next to the agent. Four providers offer embedding models: OpenAI, OpenRouter, NVIDIA and Ollama. The provider needs its key (`OPENAI_API_KEY`, `OPENROUTER_API_KEY` or `NVIDIA_API_KEY`) or, for Ollama, its address in `OLLAMA_BASE_URL`, in the same environment. The model is a choice of cost and quality, and it must be an embedding model, not a chat model. Restart the MCP server after you change the setting.
+Set these variables in `agent/.env` for Compose, or in the environment of the agent and agent MCP services for another deployment. Each takes a provider and model ID. Hosted retrieval calls use the deployment’s credentials, including in chats that use a personal key for the chat model. Configure the corresponding provider key, or `OLLAMA_BASE_URL` for a local Ollama model. Recreate both services after changing their environment. Role grants control which tools the agent can use. [Choose the models and tools of a role](../administration/choose-the-models-and-tools-of-a-role.md)
 
-Choose the model once. The server indexes a document with the model that is set when the document is added, and it embeds a question with the model that is set when the question is asked. After you change the model, a document that was added earlier no longer matches the questions, so ask people to attach their documents again.
+| Setting | What the provider receives | Supported providers |
+| --- | --- | --- |
+| `AGENT_EMBED_MODEL` | The question and text to encode for passage search, widget discovery, conversation recall and web searches. | OpenAI, OpenRouter, NVIDIA, Ollama |
+| `AGENT_IMAGE_EMBED_MODEL` | Pixels from uploaded images, rendered PDF pages and embedded figures, plus text questions for comparison with those images. It also encodes text passages when `AGENT_EMBED_MODEL` is unset. | NVIDIA multimodal embedding endpoint |
+| `AGENT_VISION_MODEL` | Images and their nearby source text for OCR, chart labels and values, diagram descriptions and captions. | Image-capable OpenAI, OpenRouter, Groq, NVIDIA or Ollama models |
+| `AGENT_RERANK_MODEL` | The question and candidate text from file passages, visual transcriptions, widget descriptions, earlier chat entries or web searches. | NVIDIA reranking endpoint |
 
-## What it turns on
+For example, the following configuration uses NVIDIA for all four roles. Supply `NVIDIA_API_KEY` through the deployment's secret configuration.
 
-With `AGENT_EMBED_MODEL` set, the MCP server offers two more tools to the Agent: `list_documents`, which lists the files that a chat holds, and `query_documents`, which searches one of them. Without the setting, the server leaves both tools out, so the Agent cannot read a PDF or a Word file, and its answer says so when a user attaches one or puts a PDF widget on the dashboard. When the server starts, it logs which tools it left out and why.
+```dotenv
+AGENT_EMBED_MODEL=nvidia:nvidia/nemotron-3.5-embed-1b
+AGENT_IMAGE_EMBED_MODEL=nvidia:nvidia/nemotron-3.5-embed-1b
+AGENT_VISION_MODEL=nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b
+AGENT_RERANK_MODEL=nvidia:nvidia/nemotron-3.5-rerank-8b
+```
 
-Users see no setting for this feature. A role grants the document tools with the rest of the server's tools, which [Choose the models and tools of a role](../administration/choose-the-models-and-tools-of-a-role.md) describes.
+## What a search returns
 
-## Limits that you can set
+Attachment listing works from file metadata alone. Configuring a usable encoder, vision model or reranker enables file search. With vision or reranking alone, the server can retrieve extracted text using word matches. The configured reranker then scores the candidate passages. When text and image encoders differ, each encodes the question for comparison with its own vectors. When the encoders match, the two searches share the query vector. An image match can locate a chart. Its printed values come from extracted text or a visual transcription.
 
-`AGENT_INGEST_CHUNKS_PER_HOUR` limits how many passages one chat may add to the search in an hour, which is <EnvDefault name="AGENT_INGEST_CHUNKS_PER_HOUR" /> by default, so that one chat cannot make the embedding provider run up a large bill. The agent also reads a file only up to its size limits, and [Widget data for the agent](../../reference/protocols/agent-widget-data.mdx) lists them.
+The server inspects every PDF page and renders scans and pages containing graphics, including mixed text-and-chart pages. PNG, JPEG, WebP, GIF and SVG uploads use the same visual index. Animated images are processed frame by frame. Word and Excel files contribute embedded pictures and native chart series. Excel cell data is also available through SQL. HTML and Markdown can contribute self-contained figures and embedded images. Search results carry the PDF page number or identify the file and figure. The tool reports incomplete extraction and unreadable content. On the web, fetch an image URL supplied in the conversation or inspect an inline figure on a held page with the visual view. The result cites its web source. Passage search returns matching text and offsets. The literal find and table views remain available for exact lookups.
 
-## Share the index between replicas
+## Reuse an index
 
-The MCP server keeps the documents of a chat in the shared store that `REDIS_URL` names, and in its own memory when the variable is not set. Set `REDIS_URL` to the address of the deployment's Valkey or Redis server whenever you run more than one replica of the MCP server, so that every replica finds the documents of every chat, as [Run the agent on several replicas](../../tutorials/deploy/run-the-agent-on-several-replicas.mdx) describes.
+Set `REDIS_URL` on the MCP server to a persistent Redis or Valkey instance. Both Compose stacks provide a Valkey data volume. Extracted passages, source references and vectors are retained for 30 days since their last use. Follow-up questions reuse them across requests, service restarts and replicas. An authenticated user can attach identical content to another chat and reuse the index with citations to the attachment in that chat. With `AGENT_AUTH=none`, reuse is scoped to one chat. Without Redis, reuse lasts while the in-process cache holds the index. [Run the agent on several replicas](../../tutorials/deploy/run-the-agent-on-several-replicas.mdx)
 
-## Check it
+A change to file contents, either encoder or visual extraction settings creates a new index for affected files. Reload the file after changing these settings. Reranker changes apply to subsequent searches. Completed visual extractions and embedding batches can be reused when an interrupted ingestion resumes.
 
-Attach a PDF to a question in the Agent and ask what is on its second page. The Agent's steps show a search of the document, and its answer names the page, with a link that opens the file at that page.
+`AGENT_INGEST_CHUNKS_PER_HOUR` controls the per-user allowance for embedding and visual extraction, with a default of <EnvDefault name="AGENT_INGEST_CHUNKS_PER_HOUR" /> per hour. Each provider operation is charged separately. The service accepts files up to 25 MiB and up to 8 million extracted characters per document. A chat can hold up to 5,000 passages and image vectors combined. [Widget data for the agent](../../reference/protocols/agent-widget-data.mdx)
+
+## Verify the configuration
+
+Upload a chart with printed values and ask for a value and its unit. Check the cited source, then ask a follow-up about another series. For PDFs, open the page citation. For widget search or conversation recall, try a paraphrase that uses different words from the widget name or the earlier message.

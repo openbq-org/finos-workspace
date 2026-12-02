@@ -12,10 +12,10 @@ A language model can only read a widget's data after somebody has fetched it, an
 
 ## The sequence
 
-A read takes two requests to the agent.
+Fetching widget data takes two requests to the agent. A search of the fetched source makes a further MCP round trip.
 
 1. The browser posts the question. The model calls its tool `get_widget_data`. The agent checks its cache, and for every widget that is not in it, the agent ends the response with a `copilotFunctionCall` event named `get_widget_data`.
-2. The browser fetches the data of each widget through the API and posts the conversation again, with an `ai` message that records the call and a `tool` message that holds the data. The agent reads the data, gives it to the model, and the model answers.
+2. The browser fetches the data of each widget through the API and posts the conversation again, with an `ai` message that records the call and a `tool` message that holds the data. The agent reads the data, gives it to the model, and the model can answer or query a table or indexed source.
 
 One call can name several widgets. The agent asks for all the widgets that are not cached in a single function call, and the browser answers with one entry for each, in the same order.
 
@@ -44,7 +44,7 @@ A widget that is on the user's dashboard has a `uuid` of its own. A widget of th
 
 The agent keeps the data that it has read, so that a question which needs the same widget again does not make the browser fetch it a second time. Widget data is kept for <AgentLimit name="widgetDataCacheSeconds" unit="min" /> under the user, the chat and the pair of the widget's `uuid` and its parameter values. The rows of every table that was loaded are kept for <AgentLimit name="rowsCacheSeconds" unit="min" />, so that a later question in the chat can query them. A cached read produces the status update `Using cached "<name>" data.` in place of `Loaded "<name>" data.`, and when every requested widget was cached, the agent tells the model that the data is already loaded and withdraws the tool for that step.
 
-The agent keeps this data in the shared store, which is Valkey or Redis, and nowhere else. A deployment that runs without `REDIS_URL` keeps nothing between requests, and every question fetches again. A request without an `X-Trace-Id` header has no chat to file the data under, so it does not use the cache either.
+The widget cache and SQL rows use the shared Valkey or Redis store. Indexed sources follow the MCP server’s separate retention policy. Without `REDIS_URL`, the agent fetches widget data again when it needs it. The MCP server can still reuse indexes in its bounded process cache. A request without an `X-Trace-Id` header has no chat to file the data under, so it does not use the cache either.
 
 ## The function call
 
@@ -80,12 +80,15 @@ The browser answers each data source in turn, and it never fails the whole call 
 | The response | What the browser returns |
 |---|---|
 | JSON | The parsed value, after `dataKey` is applied. |
-| HTML, or any response of a widget whose type is `html` | The text, marked `parse_as: html`. |
+| PNG, JPEG, WebP, GIF, SVG, PDF, DOCX or XLSX with its binary media type | Base64 bytes with the corresponding `data_type` and filename. |
+| HTML, or other text returned by a widget whose type is `html` | The text, marked `parse_as: html`. |
 | Anything else that is not JSON | The text, marked `parse_as: text`. |
 
-**A file that the user uploaded.** The origin of an uploaded file is `the backend`. The browser asks the FINOS Workspace API for a link to the file that is valid for at most <SettingConstant name="presignedUrlMaxSeconds" unit="min" /> and returns the link with the file's extension and name. The agent downloads the file from the link.
+**A file that the user uploaded.** The origin of an uploaded file is `the backend`. The browser asks the FINOS Workspace API for a link to the file that is valid for at most <SettingConstant name="presignedUrlMaxSeconds" unit="min" /> and returns the link with the file's extension and name. The reader downloads the file when its contents are needed. A searchable source sends the signed link directly to the MCP server.
 
 **A widget that the FINOS Workspace provides.** The origin `Workspace` covers the widgets that the app provides itself, such as the iframe widget and the notes, tables and pages that the Agent adds to a dashboard, and the sub-widgets of an iframe widget, whose identifier has the form `<parent uuid>::iframe::<sub-widget id>`. The browser returns what the dashboard holds for the widget, or the rows or HTML that the widget stored, or, for an iframe sub-widget, the answer of the page through the [iframe widget protocol](iframe-widget.mdx).
+
+**A chat artifact.** An agent that advertises `artifact_retrieval` receives references for the chat’s text, HTML and plugin artifacts. Each reference has origin `Workspace` and widget ID `chat-artifact:<encoded chat UUID>:<encoded artifact UUID>`. The browser resolves a read in the originating chat, including when that chat is in the background. HTML and Markdown keep their original UTF-8 markup. A plugin artifact may supply rows, typed media or a structured specification and configuration. Older agents continue receiving their inline text and HTML context.
 
 The browser then puts the result in the shape that the next section describes. A widget whose identifier starts with `tab_` is a navigation tab and cannot be read.
 
@@ -131,11 +134,11 @@ An item has either a `content` string or a `url`, and it may have a `data_format
 | `{"content": "<text>", "data_format": {"data_type": "object", "parse_as": "text"}}` | A response that is not JSON. |
 | `{"content": "<HTML>", "data_format": {"data_type": "object", "parse_as": "html"}}` | An HTML response or a widget of type `html`. |
 | `{"content": "<text>", "data_format": {"data_type": "object", "parse_as": "text"}}` | A JSON object whose only field holds a string, with that string as the text, and a JSON list in which every element is such an object, with one item for each element. |
-| `{"url": "<link>", "data_format": {"data_type": "pdf", "filename": "report.pdf"}, "expiration": 1793054000000}` | A file that the user uploaded. `data_type` is the file's extension, one of `pdf`, `jpg`, `jpeg`, `png`, `csv`, `md`, `txt`, `xlsx`, `docx` and `html`. `expiration` is the time at which the link expires, in milliseconds since 1970, taken from the link's `Expires` parameter. |
+| `{"url": "<link>", "data_format": {"data_type": "pdf", "filename": "report.pdf"}, "expiration": 1793054000000}` | A file that the user uploaded. `data_type` is the file's extension, one of `pdf`, `jpg`, `jpeg`, `png`, `webp`, `gif`, `svg`, `csv`, `md`, `txt`, `xlsx`, `docx` and `html`. `expiration` is the time at which the link expires, in milliseconds since 1970, taken from the link's `Expires` parameter. |
 
 A JSON object whose fields are one string and a list named `extra_citations` becomes a text item, and the list moves to the entry's `extra_citations`, which are the sources that the widget names for itself. An entry that the browser built from text or HTML carries `extra_citations`, normally an empty list, and an entry that holds only JSON text carries none.
 
-The browser decides `parse_as` itself, and a backend cannot choose it. When a widget answers with an object that has the keys `content` and `data_format`, the browser does not unwrap it. It sends the whole object as JSON text, and the model reads it as text. The agent does not use `parse_as` to decide how to read the data, as the next section explains.
+A backend may return a typed `content` or `url` item, or an `items` array in the same envelope. The browser preserves valid items and their `data_format`. A plugin file carries `file.name`, `file.mime` and `file.base64`. The browser converts supported binary media into typed content items. Direct text and HTML responses carry a `parse_as` value chosen from the response and widget type.
 
 ### Errors
 
@@ -147,29 +150,30 @@ When the browser cannot read a data source, the entry for that source is an erro
 
 | `error_type` | Cause |
 |---|---|
-| `gateway_error` | The backend, or the API when it refuses the request, answered with a status other than 2xx. The `content` names the endpoint path and the status, and it holds the first <WebAppValue of="gatewayErrorBodyChars" /> characters of the response body. |
-| `not_found` | The widget is not in the catalog and the dashboard holds nothing for it, the widget is a navigation tab, a parameter in `input_args` is not declared by the widget, or an uploaded file has no link. A message for the last case is `input_args names no param of this widget: quarter. Its params are: year.` |
+| `gateway_error` | The backend, or the API when it refuses the request, answered with a status other than 2xx. An unavailable file service or an incomplete signed-link response also produces a gateway error. The `content` names the endpoint path and the status, and it holds the first <WebAppValue of="gatewayErrorBodyChars" /> characters of the response body. |
+| `not_found` | The widget is not in the catalog and the dashboard holds nothing for it, the widget is a navigation tab, a parameter in `input_args` is not declared by the widget. A message for an undeclared parameter is `input_args names no param of this widget: quarter. Its params are: year.` |
 | `unexpected_error` | Anything else, including a network failure. The `content` is the error's message. |
 
 ## How the agent reads the reply
 
 The agent reads the entries in order and turns each item into model input according to what the item is.
 
-An item with a `content` is read as it is. An item with only a `url` is downloaded by the agent through a client that refuses internal addresses, follows at most <AgentLimit name="downloadMaxRedirects" /> redirects, gives up after <AgentLimit name="downloadTimeoutMs" unit="ms" /> and refuses a download larger than <AgentLimit name="downloadMaxBytes" unit="bytes" />. The item's kind comes from `data_format.data_type`. For `docx`, `csv` and `xlsx`, the extension of the `url` also counts when there is no `data_type`.
+The agent uses the declared data type and, for file references, the extension of the URL path. Searchable sources keep their signed URL or original bytes for the MCP call. A model reads only their references and the passages it requests. Direct downloads use the guarded HTTP client, which checks addresses and redirects and enforces size and time limits.
 
-| Kind | What the agent does |
+| Source | How it is read |
 |---|---|
-| `png`, `jpg`, `jpeg` | The image is given to the model as an image. An image whose base64 text is larger than <AgentLimit name="maxImageBase64Chars" unit="bytes" /> characters is skipped. |
-| `pdf`, `docx` | The model never reads the file. When document search is available, the agent records the file as a document that the model searches with `query_documents` and tells the model which file to search. Otherwise it tells the model that the file cannot be read. |
-| `xlsx` | The workbook, given as base64 `content` or as a `url`, is converted to JSON rows in a separate process that has <AgentLimit name="xlsxTimeoutMs" unit="ms" />, and the rows are handled as below. |
-| `csv` from a `url` | The text is converted to JSON rows, and the rows are handled as below. A number in a cell becomes a number. |
-| Anything else, including `csv` in `content` | The content is text. |
+| PNG, JPEG, GIF, WebP | When the search tool advertises `x-agent-image-search`, the MCP server indexes the image using its configured visual models. Otherwise the harness supplies a direct image part, subject to <AgentLimit name="maxImageBase64Chars" unit="bytes" /> base64 characters. |
+| SVG | The MCP server rasterizes the source for visual search. A deployment without visual search reports the requirement. |
+| PDF, DOCX | The MCP server indexes text and supported figures. Results with a page number can cite that page in the file viewer. |
+| TXT, Markdown, HTML, plugin specifications | The MCP server indexes text and supported embedded visuals from the source. When search is unavailable the harness supplies a bounded text preview. |
+| XLSX | The harness reads the first worksheet in an isolated process with a deadline of <AgentLimit name="xlsxTimeoutMs" unit="ms" /> and prepares its rows for SQL. A search server advertising XLSX also receives the original workbook for questions about its other sheets, charts and figures. |
+| CSV and row arrays | The harness prepares the rows for SQL. |
 
-The agent then looks at the text itself. Text that parses as JSON into a non-empty list of objects becomes a table, and any other text, including HTML and a JSON object, is text. The agent does not use `parse_as` or any other part of `data_format` except `data_type` for this decision. The consequence is visible in a typical read: a backend that answers with JSON rows gets a table, and a backend that answers with Markdown, HTML or an object gets text.
+A query sends each new source in the hidden `x-agent-documents` argument. Parameterized widget reads and multiple items from a widget get distinct source IDs. Later questions can search an existing ID directly. The browser renews the original file reference when the user needs to reload a missing or stale source. Redis-backed indexes let the MCP server reuse matching content and model profiles when the same user reattaches a source in another chat. Each chat has its own attachment bindings.
 
 ### A table
 
-A non-empty list of objects becomes a table that the model queries with `execute_sql`, `peek_table` and `create_artifact`. The table is named after the widget: the name in lowercase with every character other than a letter, a digit and an underscore replaced by an underscore, and `col_` in front of a name that starts with a digit. When one call loads the same widget with different parameter values, each table's name also carries the values. A column gets the same treatment as a name, and a repeated column name gets a number. The columns are those of the first object. The type of a column is `INTEGER`, `REAL` or `TEXT`, taken from the first value that is not null among the first <AgentLimit name="typeSampleRows" /> rows. At most <AgentLimit name="maxSqlRows" /> rows go into the SQL tables, and the agent keeps at most <AgentLimit name="maxCachedRows" /> rows for the chat.
+A non-empty list of objects becomes a table that the model queries with `execute_sql`, `peek_table` and `create_artifact`. The table is named after the widget: the name in lowercase with every character other than a letter, a digit and an underscore replaced by an underscore, and `col_` in front of a name that starts with a digit. When one call loads the same widget with different parameter values, each table's name also carries the values. A column gets the same treatment as a name, and a repeated column name gets a number. Columns can appear in any row. Columns with numeric values use `INTEGER` or `REAL`. A column with both numbers and text uses `ANY` to preserve each value’s type, including identifiers with leading zeros. SQL tools send at most <AgentLimit name="sqlPreviewChars" /> characters of JSON rows or values per preview. A truncated query result reports both the total row count and the number of complete rows shown. A table with up to <AgentLimit name="maxSqlRows" /> rows can be queried in full. For larger tables, the agent reports the source row count and offers a labeled preview. To aggregate or join those tables, first filter or aggregate at the data source. The agent keeps at most <AgentLimit name="maxCachedRows" /> rows per table for the chat.
 
 The model is told the table's name, its columns with their types and the first five rows, in a message like this one:
 
@@ -203,7 +207,7 @@ The user sees the table as well. The status update `Loaded "<name>" data.` carri
 
 Text, which includes HTML, goes to the model under the heading `--- <name> (uuid: <uuid>) ---`, after the line of parameter values when there are any, and the agent does not strip the markup. The agent cuts a text at <AgentLimit name="maxInlineTextChars" /> characters and appends `[… N more characters are not shown]`. A text is never shown in the chat as an artifact. Its status update carries only details of the read: the backend, the widget's name and parameters, its `uuid`, the number of characters and the number of media parts.
 
-An image goes to the model after the heading `--- <name> [media] ---`. A widget that sets `raw` answers with its rows in place of its HTML or chart, as [Widget rows](raw-rows.md) describes, so that the model reads numbers and not markup.
+A direct raster image goes to the model after the heading `--- <name> [media] ---`. A widget that sets `raw` answers with its rows in place of its HTML or chart, as [Widget rows](raw-rows.md) describes, so that the model reads numbers and not markup.
 
 ### When nothing usable comes back
 

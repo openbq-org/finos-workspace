@@ -1180,6 +1180,9 @@ describe("useMcpToolsStore", () => {
       });
 
       const tools = await useMcpToolsStore.getState().getEnabledToolsForAgent();
+      expect(
+        useMcpToolsStore.getState().getMCPConnection("server-1")?.retry,
+      ).not.toHaveBeenCalled();
 
       expect(tools).toEqual([
         {

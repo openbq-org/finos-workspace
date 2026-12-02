@@ -23,6 +23,7 @@ const CAPABILITIES: readonly string[] = ["SEARCH_WEB", "FETCH_FROM_WEB"];
 export interface Authorization {
   allowed: boolean;
   deniedModel: string | null;
+  personalOpenAiKey?: string;
   deniedTools: ToolRef[];
   disabledCapabilities: Capability[];
 }
@@ -180,14 +181,18 @@ export function createWorkspaceClient(options: WorkspaceClientOptions): Workspac
       const body = res.json as {
         allowed?: unknown;
         denied_model?: unknown;
+        provider_keys?: { openai_api_key?: unknown } | null;
         denied_tools?: { url?: unknown; tool_name?: unknown }[];
         disabled_capabilities?: unknown;
       } | null;
       if (res.status !== 200 || typeof body?.allowed !== "boolean") return { ok: false, reason: "unavailable" };
+      const key = body.provider_keys?.openai_api_key;
+      const personalOpenAiKey = request.model?.startsWith("openai:") && !body.denied_model && typeof key === "string" ? key : undefined;
       return {
         ok: true,
         value: {
           allowed: body.allowed,
+          ...(personalOpenAiKey && { personalOpenAiKey }),
           deniedModel: typeof body.denied_model === "string" ? body.denied_model : null,
           deniedTools: (body.denied_tools ?? []).flatMap((t) =>
             typeof t.url === "string" && typeof t.tool_name === "string" ? [{ url: t.url, toolName: t.tool_name }] : [],

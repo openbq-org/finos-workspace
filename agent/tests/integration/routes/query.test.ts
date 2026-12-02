@@ -63,6 +63,26 @@ describe("POST /v1/query — happy path", () => {
     expect((chunk!.data as { delta: string }).delta).toBe("ok from mock");
   });
 
+  it("fetches a returned widget URL once for both caching and the model", async (t) => {
+    const fetched = t.mock.method(globalThis, "fetch", async () => new Response("Widget text"));
+    const res = await app().request("/v1/query", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Trace-Id": "widget-single-fetch" },
+      body: JSON.stringify({
+        widgets: { primary: [{ widget_id: "brief", uuid: "w1", origin: "files", name: "Brief", description: "", params: [] }] },
+        messages: [
+          { role: "human", content: "Read the brief" },
+          { role: "tool", function: "get_widget_data", input_arguments: { data_sources: [{ widget_uuid: "w1" }] },
+            data: [{ items: [{ url: "https://files.example.com/brief", data_format: { data_type: "text" } }] }] },
+        ],
+      }),
+    });
+    expect(res.status).toBe(200);
+    const events = await readSse(res);
+    expect(events.some((event) => event.event === "copilotMessageChunk")).toBe(true);
+    expect(fetched.mock.callCount()).toBe(1);
+  });
+
   it("accepts X-Trace-Id case-insensitively", async () => {
     const res = await app().request("/v1/query", {
       method: "POST",

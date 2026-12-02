@@ -38,6 +38,23 @@ describe("runPeekTable — guards", () => {
 });
 
 describe("runPeekTable — happy path", () => {
+  it("pages through wide column lists", () => {
+    const data = [Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`column_${i}`, i]))];
+    const first = runPeekTable({ limit: 0 }, ctx({ data }));
+    const offset = Number(/column_offset=(\d+)/.exec(first)?.[1]);
+    expect(offset).toBeGreaterThan(0);
+    expect(first).not.toContain(`"column_${offset}"`);
+    expect(runPeekTable({ limit: 0, column_offset: offset }, ctx({ data }))).toContain(`"column_${offset}"`);
+  });
+
+  it("bounds the preview and clamps a negative row limit", () => {
+    const data = [{ value: "v".repeat(100_000) }];
+    const text = runPeekTable({}, ctx({ data }));
+    expect(text).toContain("First 0 rows (preview size limit");
+    expect(text.length).toBeLessThan(500);
+    expect(runPeekTable({ limit: -1 }, ctx({ prices }))).toContain("First 0 rows:");
+  });
+
   it("defaults to the only loaded table when no name is provided", () => {
     const text = runPeekTable({}, ctx({ prices }));
     expect(text).toContain('Table "prices"');

@@ -247,6 +247,10 @@ describe("selectCitedPages", () => {
     expect(selectCitedPages(hits, "pages 2 and 3")).toHaveLength(1);
   });
 
+  it("retains the best matching page when the reranker returns negative logits", () => {
+    expect(selectCitedPages([hit(13, -1.5), hit(1, -8)]).map(h => h.page)).toEqual([13]);
+  });
+
   it("decides for each document on its own", () => {
     const hits = [hit(2, 0.6, "a"), hit(1, 0.1, "a"), hit(5, 0.7, "b"), hit(1, 0.69, "b")];
     const out = selectCitedPages(hits, "page 1");

@@ -3,6 +3,7 @@ import { expect } from "expect";
 import { fn } from "jest-mock";
 import {
   embedChunks,
+  embedDocumentPassages,
   embeddingProblem,
   getEmbeddingModel,
   retrieve,
@@ -120,7 +121,7 @@ describe("NVIDIA embeddings", () => {
       model: "nvidia/some-embed-model",
       input: ["text 0", "text 1"],
       input_type: "passage",
-      truncate: "END",
+      truncate: "NONE",
     });
   });
 
@@ -138,6 +139,22 @@ describe("NVIDIA embeddings", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].body).toMatchObject({ input: ["what is the budget?"], input_type: "query" });
     expect(hits[0].chunk.page).toBe(2);
+  });
+
+  it("splits a rejected passage to fit the configured encoder and embeds its final characters", async () => {
+    const words = "湊🌊湊🌊湊🌊湊🌊湊🌊END";
+    globalThis.fetch = async (_input, init) => {
+      const { input } = JSON.parse(String(init?.body)) as { input: string[] };
+      if (input.some(value => value.length > 9)) {
+        return Response.json({ error: { message: "Input exceeds the maximum context length" } }, { status: 400 });
+      }
+      return Response.json({ data: input.map((_, index) => ({ index, embedding: [1, 0] })), usage: { prompt_tokens: 1, total_tokens: 1 } });
+    };
+    const result = await embedDocumentPassages([{ ...chunk(0), page: 13, kind: "visual", text: words, tokens: 32 }], {});
+    expect(result.chunks.map(c => c.text).join("")).toBe(words);
+    expect(result.chunks.every(c => c.page === 13 && c.kind === "visual" && c.text.isWellFormed())).toBe(true);
+    expect(result.chunks.length).toBeGreaterThan(1);
+    expect(result.embeddings).toHaveLength(result.chunks.length);
   });
 
   it("stays within NVIDIA's 256 inputs per request and keeps the vectors aligned", async () => {

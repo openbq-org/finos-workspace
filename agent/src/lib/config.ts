@@ -9,6 +9,7 @@ export interface ServerConfig {
   auth: AuthConfig;
   corsOrigins: string[] | "*";
   scopeSecret: string | null;
+  agentMcpUrl: string | null;
   models: string[];
   workspaceFiles: { publicUrl: string; internalUrl: string; origin: string } | null;
   maxBodyBytes: number;
@@ -113,6 +114,16 @@ export function loadConfig(env: Env = process.env): ServerConfig {
     problems.push("AGENT_SCOPE_SECRET is required with AGENT_AUTH=workspace and must be at least 16 characters.");
   }
 
+  const agentMcpUrl = (env.AGENT_MCP_URL ?? "").trim() || null;
+  if (agentMcpUrl) {
+    try {
+      const { protocol } = new URL(agentMcpUrl);
+      if (protocol !== "http:" && protocol !== "https:") throw new Error("not http");
+    } catch {
+      problems.push(`AGENT_MCP_URL must be an http(s) URL like http://agent-mcp:8787/mcp; got "${env.AGENT_MCP_URL}".`);
+    }
+  }
+
   let corsOrigins: string[] | "*";
   const origins = list(env.AGENT_CORS_ORIGINS);
   if (origins.length === 0) {
@@ -156,6 +167,7 @@ export function loadConfig(env: Env = process.env): ServerConfig {
     auth,
     corsOrigins,
     scopeSecret,
+    agentMcpUrl,
     models,
     workspaceFiles,
     maxBodyBytes: maxBodyMb * 1024 * 1024,

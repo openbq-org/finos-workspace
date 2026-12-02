@@ -7,7 +7,11 @@ import { createMetaDataWidget } from "~/api/auth.api";
 import { getConfig } from "~/lib/runtimeConfig";
 import { fetchAgent } from "~/lib/state/agentToken";
 import { useShallowAppStore } from "~/lib/state/app";
-import { useCopilotStore, useShallowCopilotStore } from "~/lib/state/copilot";
+import {
+  type PluginArtifactT,
+  useCopilotStore,
+  useShallowCopilotStore,
+} from "~/lib/state/copilot";
 import { useShallowCopilotDataStore } from "~/lib/state/copilotData";
 import { useShallowThemeStore } from "~/lib/state/theme";
 import { generateRandomName } from "~/lib/utils";
@@ -40,6 +44,27 @@ export type CreateWidgetParams = {
   } | null;
   artifact?: { uuid: string; name: string; chatUuid: string };
 };
+
+export function pluginArtifactWidgetParams(
+  artifact: PluginArtifactT,
+  chatUuid: string,
+): CreateWidgetParams {
+  return {
+    widgetType: "plugin",
+    content: "",
+    pluginArtifact: {
+      plugin: artifact.plugin,
+      data: artifact.data,
+      config: artifact.config,
+    },
+    metadata: {
+      uuid: artifact.uuid,
+      name: artifact.name,
+      description: artifact.description,
+    },
+    artifact: { uuid: artifact.uuid, name: artifact.name ?? "", chatUuid },
+  };
+}
 
 async function handleCreateMetaDataWidget(widget: WidgetJsonT | WidgetT) {
   const widgetId = await createMetaDataWidget(widget);

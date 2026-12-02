@@ -31,6 +31,7 @@ export const updateWidgetSchema = {
 
 export const updateWidgetDescription = describeTool(
   "Update one widget's config on a target dashboard.",
+  "In ui_args_json, send only the requested plugin settings under config. Omitted settings keep their saved overrides. Reset an override only when the user explicitly asks.",
   WIDGET_INSTANCE_GUIDANCE,
   DASHBOARD_TARGETING_GUIDANCE,
   LAYOUT_GUIDANCE,

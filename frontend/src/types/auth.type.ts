@@ -60,6 +60,7 @@ export type Detail = { status: number; detail: string };
 export interface LoginResponse {
   is_first_login: boolean;
   custom_copilots: CustomCopilot[];
+  copilot_access: CopilotAccess;
   access: UserAccess;
   usage: Usage;
   uuid: string;

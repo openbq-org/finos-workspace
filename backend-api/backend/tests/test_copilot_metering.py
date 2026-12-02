@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 
@@ -13,7 +14,11 @@ from uuid import UUID
 import jwt
 import pytest
 
-from api import models
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from api import models, schemas
+from routers.app.index import put_usage
 from scripts.create_metering_token import create_metering_token
 from tests.fixtures.base import (
     _SECOND_USER,
@@ -51,6 +56,26 @@ async def _limits(client) -> dict:
 
 
 class TestLimitEnforcement:
+    @pytest.mark.asyncio
+    async def test_concurrent_first_queries_and_token_reports(self, metered, db_session):
+        await db_session.execute(delete(models.UserUsage).where(models.UserUsage.user_uuid == MEMBER_UUID))
+        await db_session.commit()
+        sessions = async_sessionmaker(db_session.bind, expire_on_commit=False)
+
+        async def report(count, tokens):
+            async with sessions() as session:
+                member = await session.get(models.User, MEMBER_UUID)
+                changes = schemas.UsagePut(add_copilot_count=count, add_copilot_tokens=tokens)
+                result = await put_usage(changes, session, member)
+                return getattr(result, "status_code", 200)
+
+        results = await asyncio.gather(report(1, 0), report(1, 0), report(1, 0), report(0, 7), report(0, 13))
+        assert sorted(results) == [200, 200, 200, 200, 422]
+        query = select(models.UserUsage).where(models.UserUsage.user_uuid == MEMBER_UUID)
+        usage = (await db_session.scalars(query)).one()
+        assert usage.number_copilot_calls_day_count == 2
+        assert usage.number_copilot_tokens_day_count == 20
+
     @pytest.mark.asyncio
     async def test_queries_beyond_the_limit_are_refused(self, member):
         assert (await _use(member)).status_code == 200

@@ -1,61 +1,42 @@
 import isEqual from "lodash.isequal";
-import { useCallback, useEffect, useState } from "react";
-import { useDebounce } from "use-debounce";
-import { subscribeWithSelector } from "zustand/middleware";
-import { useShallow } from "zustand/react/shallow";
-import { createWithEqualityFn } from "zustand/traditional";
-import { type DispatchAction, reducerAction } from "~/hooks/useStateReducer";
-import { useCopilotContext } from "~/lib/contexts/CopilotChatContext";
+import { useEffect } from "react";
 import type { Selector } from "~/lib/state/app";
+import {
+  chatStreamingState,
+  type StreamingState,
+  useStreamingStore,
+} from "~/lib/state/chatStreaming";
+import { useCopilotStore } from "~/lib/state/copilot";
 
-import type { Citation, CopilotFile } from "~/lib/state/copilot";
+export {
+  isAnyChatLoading,
+  type StreamingData,
+  type StreamingState,
+  subscribeChatLoading,
+  useStreamingStore,
+} from "~/lib/state/chatStreaming";
 
 export type HandleSubmitParams = {
   question?: string;
   addHumanMessage?: boolean;
 };
 
-export interface StreamingData {
-  streamingStatus: "streaming-ready" | "streaming-stopped";
-  isDragging: boolean;
-  loading: boolean;
-  files: CopilotFile[];
-  abortController: AbortController | null;
-  allowDirectRetrievalFF: boolean;
-  limitReached: boolean;
-  completion: string;
-  editMessageCompletion: string;
+export function getChatStreamingState(chatUuid?: string): StreamingState {
+  const state = useCopilotStore.getState();
+  const chat =
+    chatUuid === undefined ? state.getCurrentChat() : state.getChat(chatUuid);
+  return chatStreamingState(chat?.uuid);
 }
 
-export interface StreamingState extends StreamingData {
-  dispatch: (
-    action: DispatchAction<StreamingData>,
-    setStreamedData?: (value: string) => void,
-    setStreamedCitations?: (value: Citation[]) => void,
-  ) => void;
-}
-export const useStreamingStore = createWithEqualityFn<StreamingState>()(
-  subscribeWithSelector((set, get) => ({
-    streamingStatus: "streaming-ready",
-    isDragging: false,
-    loading: false,
-    files: [],
-    abortController: null,
-    allowDirectRetrievalFF: true,
-    limitReached: false,
-    completion: "",
-    editMessageCompletion: "",
-    dispatch: (action, setStreamedData, setStreamedCitations) => {
-      const { dispatch: _dispatch, ...state } = get();
-      set(reducerAction<StreamingData>(state, action));
-      if (setStreamedData) setStreamedData("");
-      if (setStreamedCitations) setStreamedCitations([]);
-    },
-  })),
-);
-
-export function useShallowStreamingStore<T>(selector: Selector<StreamingState, T>): T {
-  return useStreamingStore(useShallow(selector), (prev, next) => isEqual(prev, next));
+export function useShallowStreamingStore<T>(
+  selector: Selector<StreamingState, T>,
+  chatUuid?: string,
+): T {
+  const uuid = useCopilotStore((state) => chatUuid ?? state.getCurrentChat().uuid);
+  return useStreamingStore(
+    (state) => selector(chatStreamingState(uuid, state)),
+    isEqual,
+  );
 }
 
 export const StreamingStatus = {
@@ -69,50 +50,16 @@ export const ResetState = {
 };
 
 export function useLocalCommand() {
-  const commandRef = useCopilotContext()?.commandRef;
-  const [command, setCommand] = useState(commandRef.current);
-
-  useEffect(() => {
-    function handleCopilotCommand(event: WindowEventMap["copilotCommand"]) {
-      const { command } = event.detail || {};
-      if (command !== undefined) setCommand(command);
-    }
-
-    window.addEventListener("copilotCommand", handleCopilotCommand);
-
-    return () => {
-      window.removeEventListener("copilotCommand", handleCopilotCommand);
-    };
-  }, [commandRef, setCommand]);
-
-  return command;
+  return useShallowStreamingStore((state) => state.command);
 }
 
 export function useStreamingHooks() {
-  const commandRef = useCopilotContext()?.commandRef;
-
-  const handleCopilotCommand = useCallback(
-    (event: WindowEventMap["copilotCommand"]) => {
-      let command = event.detail?.command;
-
-      if (typeof command === "function") command = command(commandRef.current ?? "");
-
-      if (command !== undefined) commandRef.current = command;
-    },
-    [commandRef],
-  );
-
   useEffect(() => {
+    function handleCopilotCommand(event: WindowEventMap["copilotCommand"]) {
+      const command = event.detail?.command;
+      if (command !== undefined) getChatStreamingState().dispatch({ command });
+    }
     window.addEventListener("copilotCommand", handleCopilotCommand);
-
-    return () => {
-      window.removeEventListener("copilotCommand", handleCopilotCommand);
-    };
-  }, [handleCopilotCommand]);
-
-  const [debouncedCommand] = useDebounce(commandRef.current, 500);
-
-  useEffect(() => {
-    localStorage.setItem("command", debouncedCommand);
-  }, [debouncedCommand]);
+    return () => window.removeEventListener("copilotCommand", handleCopilotCommand);
+  }, []);
 }

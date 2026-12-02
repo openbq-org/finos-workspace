@@ -99,14 +99,15 @@ export function normalizeData(data) {
     data && typeof data === "object" && !Array.isArray(data) &&
     (Array.isArray(data.columnDefs) || Array.isArray(data.rowData))
   ) {
-    const cd = Array.isArray(data.columnDefs) ? data.columnDefs : [];
-    const rd = Array.isArray(data.rowData) ? data.rowData : [];
-    return { rowData: rd, columnDefs: compactColumnDefs(cd, rd), gridOptions: data.gridOptions || {} };
+    const rowData = Array.isArray(data.rowData) ? data.rowData : [];
+    const columnDefs = Array.isArray(data.columnDefs)
+      ? compactColumnDefs(data.columnDefs, rowData)
+      : buildColumnDefs(rowData);
+    return { rowData, columnDefs, gridOptions: data.gridOptions || {} };
   }
 
   if (Array.isArray(data)) {
-    const columns = data.length > 0 ? Object.keys(data[0]) : [];
-    return { rowData: data, columnDefs: buildColumnDefs(data, columns), gridOptions: {} };
+    return { rowData: data, columnDefs: buildColumnDefs(data), gridOptions: {} };
   }
 
   if (data && typeof data === "object") {
@@ -137,9 +138,17 @@ export function normalizeData(data) {
   return { rowData: [], columnDefs: [], gridOptions: {} };
 }
 
-function buildColumnDefs(rowData, columns) {
+function rowFields(rows) {
+  const fields = new Set();
+  for (const row of rows) {
+    for (const field of Object.keys(row ?? {})) fields.add(field);
+  }
+  return [...fields];
+}
+
+function buildColumnDefs(rowData, columns = rowFields(rowData)) {
   return columns.map((field) => {
-    const type = inferColumnType(rowData.map((r) => r[field]));
+    const type = inferColumnType(rowData.map((r) => r?.[field]));
     const def = { field, headerName: field.charAt(0).toUpperCase() + field.slice(1), resizable: true, sortable: true, filter: true };
     if (type === "numeric") { def.filter = "agNumberColumnFilter"; def.type = ["numericColumn"]; def.valueFormatter = formatNumber; }
     else if (type === "date") { def.filter = "agDateColumnFilter"; }

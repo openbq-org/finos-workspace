@@ -25,8 +25,8 @@ const htmlArtifactSchema = z.object({
 });
 
 export const htmlArtifactDescription =
-  "Render a one-off HTML report or layout in the workspace conversation. " +
-  "Use sparingly — prefer a table or chart artifact when the data is structured. " +
+  "Render a one-off HTML report, layout or static chart in the workspace conversation. " +
+  "For charts, use this tool when the user requests HTML/SVG or no offered chart component supports the request. " +
   "For flowcharts or other diagrams, use a diagram tool if one is listed; otherwise draw them here. " +
   "FINOS Workspace renders the HTML in a sandboxed iframe that may load nothing by address and runs no script.";
 

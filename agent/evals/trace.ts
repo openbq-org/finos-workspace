@@ -1,15 +1,19 @@
+import { getTieredWidgets } from "../src/widgets/tiers.ts";
 import { runAgentLoop } from "../src/agent/loop.ts";
 import type {
   AgentTool,
+  PluginArtifactEntry,
   QueryRequest,
   SkillCatalogEntry,
   SkillPayload,
   SSEEvent,
+  ToolMessage,
   UploadedDocument,
   Widget,
   WorkspaceState,
 } from "../src/protocol/types.ts";
 import type { LanguageModel } from "ai";
+import type { ContentItem } from "../mcp-server/src/lib/typed.ts";
 
 interface CapturedToolCall {
   name: string;
@@ -31,6 +35,12 @@ export interface Trace {
   errorMessage?: string;
 }
 
+export interface EvalMcpFixture {
+  server_id: string;
+  name: string;
+  execute(parameters: unknown): Promise<{ content: ContentItem[] }>;
+}
+
 interface RunCaseInput {
   caseId: string;
   trial: number;
@@ -39,12 +49,14 @@ interface RunCaseInput {
   widgets?: { primary?: Widget[]; secondary?: Widget[]; extra?: Widget[] };
   workspaceState?: WorkspaceState | null;
   tools?: AgentTool[];
+  mcpFixture?: EvalMcpFixture;
   conversationId?: string;
   rawModelId?: string;
   promptSuggestionsEnabled?: boolean;
   suggestionsVia?: "inline" | "tool";
   skillsCatalog?: SkillCatalogEntry[];
   selectedSkills?: SkillPayload[];
+  pluginArtifacts?: PluginArtifactEntry[];
   urls?: string[];
   context?: unknown[];
   documents?: UploadedDocument[];
@@ -120,45 +132,74 @@ function extractCitations(events: SSEEvent[]): Array<Record<string, unknown>> {
   return (cit.data as { citations: Array<Record<string, unknown>> }).citations ?? [];
 }
 
+async function replyToMcpCall(call: SSEEvent, fixture: EvalMcpFixture): Promise<ToolMessage> {
+  const args = call.data.input_arguments as Record<string, unknown> | undefined;
+  if (call.data.function !== "execute_agent_tool" || args?.server_id !== fixture.server_id || args.tool_name !== fixture.name) {
+    throw new Error(`Expected a call to ${fixture.server_id}/${fixture.name}, received ${args?.tool_name ?? call.data.function}.`);
+  }
+  const result = await fixture.execute(args.parameters);
+  const content = JSON.stringify(result.content.map((item) => item.text), null, 2);
+  const data = [{ items: [{ content }], extra_citations: [] }];
+  return {
+    role: "tool",
+    function: "execute_agent_tool",
+    input_arguments: args,
+    data,
+    extra_state: call.data.extra_state as ToolMessage["extra_state"],
+  };
+}
+
 export async function runEvalCase(input: RunCaseInput): Promise<Trace> {
   const startedAt = Date.now();
   const events: SSEEvent[] = [];
+  let finalPostStart = 0;
   let errored = false;
   let errorMessage: string | undefined;
 
   try {
-    for await (const e of runAgentLoop({
-      request: {
-        messages: input.messages,
-        widgets: input.widgets,
-        tools: input.tools,
-        skills_catalog: input.skillsCatalog,
-        selected_skills: input.selectedSkills,
-        urls: input.urls,
-        context: input.context,
-        documents: input.documents,
-        timezone: input.timezone,
-      } as QueryRequest,
+    const request: QueryRequest = {
+      messages: input.messages,
+      widgets: input.widgets,
+      tools: input.tools,
+      skills_catalog: input.skillsCatalog,
+      selected_skills: input.selectedSkills,
+      plugin_artifacts: input.pluginArtifacts,
+      urls: input.urls,
+      context: input.context,
+      documents: input.documents,
+      timezone: input.timezone,
+    };
+    const tieredWidgets = getTieredWidgets(request);
+    const options = {
+      request,
       rawModelId: input.rawModelId ?? process.env.EVAL_MODEL ?? process.env.DEFAULT_MODEL ?? "",
       model: input.model,
-      allWidgets: [
-        ...(input.widgets?.primary ?? []),
-        ...(input.widgets?.secondary ?? []),
-        ...(input.widgets?.extra ?? []),
-      ],
+      tieredWidgets,
+      allWidgets: tieredWidgets.map(({ widget }) => widget),
       workspaceState: input.workspaceState ?? null,
       promptSuggestionsEnabled: input.promptSuggestionsEnabled ?? false,
       suggestionsVia: input.suggestionsVia ?? "inline",
       conversationId: input.conversationId ?? `eval-${input.caseId}-${input.trial}`,
-    })) {
-      events.push(e);
+    };
+    for (let post = 0; post < 2; post++) {
+      finalPostStart = events.length;
+      let call: SSEEvent | undefined;
+      for await (const event of runAgentLoop(options)) {
+        events.push(event);
+        if (event.event === "copilotFunctionCall") call = event;
+      }
+      if (!input.mcpFixture || !call) break;
+      if (post === 1) throw new Error("Expected a final answer after the fixture replied to the MCP call.");
+      const reply = await replyToMcpCall(call, input.mcpFixture);
+      request.messages = [...request.messages, reply];
     }
   } catch (err) {
     errored = true;
     errorMessage = err instanceof Error ? err.message : String(err);
   }
 
-  const textChunks = extractTextChunks(events);
+  const finalEvents = finalPostStart ? events.slice(finalPostStart) : events;
+  const textChunks = extractTextChunks(finalEvents);
   return {
     caseId: input.caseId,
     trial: input.trial,
@@ -166,7 +207,7 @@ export async function runEvalCase(input: RunCaseInput): Promise<Trace> {
     toolCalls: extractToolCalls(events),
     finalText: textChunks.join(""),
     textChunks,
-    citations: extractCitations(events),
+    citations: extractCitations(finalEvents),
     durationMs: Date.now() - startedAt,
     errored,
     errorMessage,

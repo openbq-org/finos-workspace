@@ -1,6 +1,7 @@
+import { DOCUMENT_FORMATS } from "../protocol/document-formats.ts";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import type { AgentTool, QueryRequest, SSEEvent, ToolMessage, WorkspaceState } from "../protocol/types.ts";
+import type { AgentTool, QueryRequest, SSEEvent, WorkspaceState } from "../protocol/types.ts";
 import { sseResponse } from "../protocol/stream.ts";
 import { messageChunk, reasoningStep } from "../protocol/events.ts";
 import { getTieredWidgets } from "../widgets/tiers.ts";
@@ -20,9 +21,14 @@ import {
 import { scopeKey } from "../lib/scope.ts";
 import type { UsageCounts } from "../lib/token-usage.ts";
 import { ANONYMOUS, type AppEnv, type Principal, type Services } from "../auth/middleware.ts";
+import type { Billing } from "../auth/limits.ts";
 import type { Capability, Failure, ToolRef } from "../auth/workspace-client.ts";
-import { runAgentLoop, cacheWidgetItemsFromReboot } from "../agent/loop.ts";
-import { WORKSPACE_BRIDGE_COMMAND_NAMES } from "../protocol/bridge-commands.ts";
+import { runAgentLoop } from "../agent/loop.ts";
+import { toolResultHasError } from "../mcp/results.ts";
+import { sameMcpServer } from "../mcp/agent-mcp.ts";
+import { keptToolResults, withKeptToolResults } from "../agent/agent-tool-results.ts";
+import { WORKSPACE_SERVER_ID } from "../protocol/workspace-server.ts";
+import { endsWithCanonical } from "../agent/tool-groups.ts";
 import { AGENT_ID } from "./agents.ts";
 
 const logger = getLogger(["app", "routes", "query"]);
@@ -183,7 +189,7 @@ export const QueryRequestSchema = z.object({
       z.object({
         id: z.string().max(200).describe("The id of the document."),
         name: z.string().max(500).describe("The file name."),
-        format: z.enum(["pdf", "docx", "txt", "md", "html"]).describe("The format of the file."),
+        format: z.enum([...DOCUMENT_FORMATS, "jpg"]).transform((format) => format === "jpg" ? "jpeg" : format).describe("The format of the file."),
         content_b64: z.string().max(35_000_000).optional().describe("The content of the file, in base64. A document has this or url."),
         url: z.string().max(4_000).optional().describe("The link of the file. A document has this or content_b64."),
       }).refine((d) => !!d.content_b64 || !!d.url, {
@@ -405,6 +411,19 @@ async function answerQuery(
 
   const workspace = services?.workspace ?? null;
 
+  const chatId = c.req.header("X-Trace-Id") ?? c.req.header("x-trace-id") ?? "";
+  const conversationId = workspace ? scopeKey(principal.userId, chatId) : chatId;
+  const agentMcp = workspace ? (services?.agentMcp ?? null) : null;
+  const browserHistoryLength = body.messages.length;
+  if (agentMcp) {
+    body.messages = withKeptToolResults(body.messages, await keptToolResults(conversationId));
+    if (body.tools) {
+      body.tools = body.tools.map((tool) =>
+        tool.server_id !== WORKSPACE_SERVER_ID && sameMcpServer(tool.url, agentMcp.url) ? { ...tool, url: agentMcp.url } : tool,
+      );
+    }
+  }
+
   const lastMessage = body.messages.at(-1);
   const opts = (raw.workspace_options ?? {}) as Record<string, boolean | string>;
   const hasOption = (key: string): boolean => Boolean(opts[key]);
@@ -412,6 +431,18 @@ async function answerQuery(
     const v = opts[key];
     return typeof v === "string" ? v : undefined;
   };
+  const turn = body.messages.slice(body.messages.findLastIndex((m) => m.role === "human") + 1);
+  const webSearchFailed = turn.some(
+    (m) =>
+      m.role === "tool" &&
+      typeof m.input_arguments?.tool_name === "string" &&
+      endsWithCanonical(m.input_arguments.tool_name, "web_search") &&
+      toolResultHasError(m),
+  );
+  const webSearch = opts["workspace-web-search"] === false ? "off" : webSearchFailed ? "failed" : undefined;
+  if (webSearch && body.tools) {
+    body.tools = body.tools.filter((t) => toolRef(t).toolName !== "web_search");
+  }
 
   const rawModelId = getOption("model") || process.env.DEFAULT_MODEL;
   if (!rawModelId) {
@@ -422,82 +453,61 @@ async function answerQuery(
     audit.info("Refused the model {model}: this deployment does not offer it", { model: rawModelId });
     return chatNotice(`The model ${rawModelId} is not available here.`);
   }
+  const workspaceState = parseWorkspaceState(body.workspace_state);
+
+  let disabledCapabilities: Capability[] = [];
+  let personalOpenAiKey: string | undefined;
+  let billing: Billing = "workspace";
   let model: ReturnType<typeof resolveModel>;
+  if (workspace && services) {
+    const authorization = await workspace.authorize(principal.token, {
+      agentId: AGENT_ID,
+      model: rawModelId,
+      tools: (body.tools ?? []).map(toolRef),
+    });
+    if (!authorization.ok) {
+      return refusal(c, authorization);
+    }
+    if (authorization.value.deniedModel) {
+      metrics.queries.inc({ outcome: "denied" });
+      audit.info("Refused the model {model}: the user's roles do not allow it", { model: rawModelId });
+      return chatNotice(`Your role does not allow the model ${rawModelId}.`);
+    }
+    personalOpenAiKey = rawModelId.startsWith("openai:") ? authorization.value.personalOpenAiKey : undefined;
+    if (personalOpenAiKey) billing = "personal-openai";
+    disabledCapabilities = authorization.value.disabledCapabilities;
+    if (authorization.value.deniedTools.length > 0 && body.tools) {
+      const denied = new Set(authorization.value.deniedTools.map((t) => `${t.url}\u0000${t.toolName}`));
+      body.tools = body.tools.filter((t) => !denied.has(`${t.url}\u0000${toolRef(t).toolName}`));
+      audit.info("Left out {count} tools the user's roles do not allow", { count: denied.size });
+    }
+  }
   try {
-    model = resolveModel(rawModelId);
+    model = resolveModel(rawModelId, personalOpenAiKey);
   } catch (err) {
     return modelFailure(err instanceof Error ? err.message : String(err));
   }
-  const workspaceState = parseWorkspaceState(body.workspace_state);
-
-  const chatId = c.req.header("X-Trace-Id") ?? c.req.header("x-trace-id") ?? "";
-  const conversationId = workspace ? scopeKey(principal.userId, chatId) : chatId;
-
-  let disabledCapabilities: Capability[] = [];
   if (workspace && services) {
-    try {
-      const authorization = await workspace.authorize(principal.token, {
-        agentId: AGENT_ID,
-        model: rawModelId,
-        tools: (body.tools ?? []).map(toolRef),
-      });
-      if (!authorization.ok) {
-        release();
-        return refusal(c, authorization);
-      }
-      if (authorization.value.deniedModel) {
-        release();
-        metrics.queries.inc({ outcome: "denied" });
-        audit.info("Refused the model {model}: the user's roles do not allow it", { model: rawModelId });
-        return chatNotice(`Your role does not allow the model ${rawModelId}.`);
-      }
-      disabledCapabilities = authorization.value.disabledCapabilities;
-      if (authorization.value.deniedTools.length > 0 && body.tools) {
-        const denied = new Set(authorization.value.deniedTools.map((t) => `${t.url}\u0000${t.toolName}`));
-        body.tools = body.tools.filter((t) => !denied.has(`${t.url}\u0000${toolRef(t).toolName}`));
-        audit.info("Left out {count} tools the user's roles do not allow", { count: denied.size });
-      }
-
-      const continuing = lastMessage?.role === "tool" && !!conversationId && (await services.limits.inTurn(conversationId));
-      if (continuing && !(await services.limits.noteRequest(conversationId))) {
-        release();
-        metrics.queries.inc({ outcome: "limit" });
-        audit.info("Refused a continuation: the turn has used all the requests it may");
-        return chatNotice("This question needed more steps than one question may take, so it was stopped. Ask for less at a time.");
-      }
-      if (!continuing) {
+    const turnBilling = lastMessage?.role === "tool" && conversationId ? await services.limits.turnBilling(conversationId) : null;
+    if (turnBilling && turnBilling !== billing) {
+      return chatNotice("The payment source changed during this question. Send a new question to use the current payment source.");
+    }
+    if (turnBilling && !(await services.limits.noteRequest(conversationId))) {
+      metrics.queries.inc({ outcome: "limit" });
+      audit.info("Refused a continuation: the turn has used all the requests it may");
+      return chatNotice("This question needed more steps than one question may take, so it was stopped. Ask for less at a time.");
+    }
+    if (!turnBilling) {
+      if (!personalOpenAiKey) {
         const counted = await workspace.recordQuery(principal.token);
-        if (!counted.ok) {
-          release();
-          return refusal(c, counted);
-        }
-        if (conversationId) await services.limits.startTurn(conversationId);
+        if (!counted.ok) return refusal(c, counted);
       }
-    } catch (error) {
-      release();
-      throw error;
+      if (conversationId) await services.limits.startTurn(conversationId, billing);
     }
   }
 
   const tieredWidgets = getTieredWidgets(body);
   const allWidgets = tieredWidgets.map((t) => t.widget);
-
-  if (lastMessage?.role === "tool") {
-    const toolMsg = lastMessage as ToolMessage;
-    if (
-      toolMsg.function !== "get_skill_content" &&
-      toolMsg.function !== "execute_agent_tool" &&
-      toolMsg.function !== "get_params_options" &&
-      !WORKSPACE_BRIDGE_COMMAND_NAMES.has(toolMsg.function)
-    ) {
-      try {
-        await cacheWidgetItemsFromReboot(toolMsg, allWidgets, conversationId);
-      } catch (error) {
-        release();
-        throw error;
-      }
-    }
-  }
 
   const roles = body.messages.map((m) => m.role);
   const optionsModel = getOption("model");
@@ -527,13 +537,13 @@ async function answerQuery(
     tokens = usage.totalTokens;
     metrics.modelTokens.inc({ direction: "input" }, usage.inputTokens);
     metrics.modelTokens.inc({ direction: "output" }, usage.outputTokens);
-    if (workspace) void workspace.recordTokens(principal.token, usage.totalTokens);
+    if (workspace && !personalOpenAiKey) void workspace.recordTokens(principal.token, usage.totalTokens);
   };
 
   const query = trackQuery({ context, chatKey: conversationId, services, release, tokens: () => tokens });
   handOver();
   const clientGone = new AbortController();
-  return sseResponse(
+  const response = sseResponse(
     query.events(
       runAgentLoop({
         request: body,
@@ -545,7 +555,15 @@ async function answerQuery(
         promptSuggestionsEnabled,
         conversationId,
         scopeSecret: services?.config.scopeSecret ?? null,
+        agentTools: agentMcp
+          ? {
+              mcp: agentMcp,
+              historyLength: browserHistoryLength,
+              noteCall: () => (services && conversationId ? services.limits.noteRequest(conversationId) : Promise.resolve(true)),
+            }
+          : undefined,
         disabledCapabilities,
+        webSearch,
         onUsage,
         signal: clientGone.signal,
       }),
@@ -553,4 +571,6 @@ async function answerQuery(
     () => query.end("aborted"),
     () => clientGone.abort(),
   );
+  response.headers.set("X-Copilot-Billing", billing);
+  return response;
 }

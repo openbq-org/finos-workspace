@@ -11,11 +11,11 @@ const AGENT_SKILLS: readonly CatalogSkill[] = [
   },
   {
     slug: "html-table",
-    description: "When creating or styling a table widget for FINOS Workspace, follow these rules.",
+    description: "Show rows in chat using a suitable offered table component, or render a static HTML table.",
   },
   {
     slug: "html-chart",
-    description: "When creating or styling a chart widget (line/area/scatter) for FINOS Workspace, follow these rules.",
+    description: "Choose an available chart component or draw a theme-aware HTML/SVG chart in FINOS Workspace.",
   },
 ];
 

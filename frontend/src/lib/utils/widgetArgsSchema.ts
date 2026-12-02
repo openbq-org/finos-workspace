@@ -100,7 +100,12 @@ function settingsJsonSchema(settings: SettingsSchema): JsonSchema {
         ),
       ]),
     ),
-    ...(settings.description ? { description: settings.description } : {}),
+    description: [
+      settings.description,
+      "For update_widget, send only the settings the user asked to change. Omitted settings keep their saved overrides.",
+    ]
+      .filter(Boolean)
+      .join(" "),
   };
 }
 

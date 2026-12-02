@@ -1,7 +1,7 @@
 import { describe, it, beforeEach } from "node:test";
 import { expect } from "expect";
 import { runAgentLoop } from "../../../src/agent/loop.ts";
-import { signScope } from "../../../src/lib/scope.ts";
+import { signScope, webSearchProofInput, webSearchScope } from "../../../src/lib/scope.ts";
 import type { AgentTool, QueryRequest, SSEEvent } from "../../../src/protocol/types.ts";
 import { llmCallsTool, makeMockLlm } from "../../helpers/mock-llm.ts";
 import { collectGenerator } from "../../helpers/sse-reader.ts";
@@ -31,6 +31,7 @@ function tools(): AgentTool[] {
         required: ["page_id", "view"],
       },
     },
+    { ...base, name: "ranked_web_search", input_schema: { properties: { query: { type: "string" }, "x-agent-search-sig": { type: "string" } }, required: ["query"] } },
     { ...base, name: "web_search", description: "Search", input_schema: { properties: { query: { type: "string" } }, required: ["query"] } },
   ];
 }
@@ -75,6 +76,15 @@ describe("the page tools carry the chat's signed scope", () => {
     );
     expect(params["x-agent-conversation-id"]).toBe("u1:chat1");
     expect(params["x-agent-scope-sig"]).toBe(signScope(SECRET, "u1:chat1"));
+  });
+
+  it("binds model-assisted web search to the query and chat shown to the agent", async () => {
+    const params = await run("ranked_web_search", { query: "revenue", "x-agent-search-sig": "forged" }, "u1:chat1");
+    const scope = webSearchScope(SECRET, "u1:chat1");
+    expect(params["x-agent-search-scope"]).toBe(scope);
+    expect(params["x-agent-search-sig"]).toBe(signScope(SECRET, webSearchProofInput(scope, "revenue")));
+    expect(JSON.stringify(params)).not.toContain("u1:chat1");
+    expect(params["x-agent-scope-sig"]).toBeUndefined();
   });
 
   it("is not added to a tool that holds no page", async () => {

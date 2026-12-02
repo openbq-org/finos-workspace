@@ -207,6 +207,14 @@ async def test_update_widget_preserves_explicit_empty_ui_args(server, recorded):
     assert command.config.data_args is None
 
 
+async def test_update_widget_explains_how_to_preserve_saved_plugin_settings(server):
+    update_widget = next(tool for tool in await server.list_tools() if tool.name == "update_widget")
+
+    assert "Send only the requested plugin settings in ui_args.config" in update_widget.description
+    assert "Omitted settings keep their saved overrides" in update_widget.description
+    assert "Reset an override only when the user explicitly asks" in update_widget.description
+
+
 async def test_dry_run_is_present_in_create_and_update_widget_schemas(server):
     schemas = await tool_schemas(server)
 

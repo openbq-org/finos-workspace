@@ -35,8 +35,7 @@ async function fetchOne(url: string): Promise<UrlPrefetchResult> {
       bytes: page.html.length,
       overview,
       pageId: null,
-      more: () =>
-        "This is an overview of the page, not the whole page. To read more of it or search it, call fetch_webpage with this address, then inspect_webpage with the page_id it returns.",
+      more: () => "Only the start of the page is shown. Use the available web tools if you need more of it.",
     }),
   };
 }

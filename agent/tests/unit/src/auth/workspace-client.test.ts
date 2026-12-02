@@ -160,6 +160,19 @@ describe("authorize", () => {
     });
   });
 
+  it("selects the user's key only for an authorized OpenAI model", async () => {
+    const body = { allowed: true, provider_keys: { openai_api_key: "test-user-key" } };
+    for (const [model, denied, expected] of [
+      ["openai:chat", null, "test-user-key"],
+      ["nvidia:chat", null, undefined],
+      ["openai:chat", "openai:chat", undefined],
+    ] as const) {
+      const { client } = clientAnswering(() => json({ ...body, allowed: !denied, denied_model: denied }));
+      const result = await client.authorize("t", { agentId: "a", model, tools: [] });
+      expect(result.ok && result.value.personalOpenAiKey).toBe(expected);
+    }
+  });
+
   it("takes an answer without the list (an older FINOS Workspace) as nothing being switched off", async () => {
     const { client } = clientAnswering(() => json({ allowed: true, denied_tools: [] }));
     const result = await client.authorize("t", { agentId: "default_agent", tools: [] });

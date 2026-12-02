@@ -67,15 +67,16 @@ describe("chunkDocument — boundary behavior", () => {
     }
   });
 
-  it("emits oversize sentence as its own chunk rather than dropping", () => {
-    const giant = "GiantSentenceNoBreaks ".repeat(120).trim() + ".";
+  it("retains every character of a long sentence across embeddable passages", () => {
+    const giant = "GiantSentenceNoBreaks🌊 ".repeat(120).trim() + ".";
     const out = chunkDocument("d1", [{ text: giant }], {
       targetTokens: 30,
       overlapTokens: 0,
       maxTokens: 50,
     });
-    expect(out.length).toBeGreaterThanOrEqual(1);
-    expect(out.some((c) => c.tokens > 50)).toBe(true);
+    expect(out.length).toBeGreaterThan(1);
+    expect(out.every((c) => c.tokens <= 50 && c.text.isWellFormed())).toBe(true);
+    expect(out.map((c) => c.text).join("")).toBe(giant);
   });
 
   it("respects overlap when emitting subsequent chunks", () => {

@@ -7,15 +7,13 @@ import { useShallowThemeStore } from "~/lib/state/theme";
 import { cn } from "~/lib/utils";
 import { Button } from "../ds/atoms/Button";
 import Icon from "../Icon";
-import { useCopilotKeys } from "./hooks/useCopilotKeys";
 import useQueriesLeft from "./hooks/useQueriesLeft";
 
 const CopilotUsageInfo: FC = () => {
-  const { queriesLeft, usage } = useQueriesLeft(true);
+  const { queriesLeft, usage, personal, supportsPersonalKey } = useQueriesLeft(true);
   const setUsage = useShallowAccessStore((state) => state.setUsage);
 
   const setApiKeyDialogOpen = useShallowThemeStore((s) => s.setApiKeyDialogOpen);
-  const { has_openai_key: hasOpenaiKey } = useCopilotKeys();
 
   const [timeLeft, setTimeLeft] = useState("");
 
@@ -46,9 +44,19 @@ const CopilotUsageInfo: FC = () => {
     return () => interval && clearInterval(interval);
   }, [usage]);
 
-  if (!usage?.copilot_calls_limit) return null;
+  if (
+    !usage ||
+    (!personal &&
+      usage.copilot_calls_limit == null &&
+      usage.copilot_tokens_limit == null)
+  )
+    return null;
 
-  const percentLeft = ((queriesLeft ?? 0) / usage.copilot_calls_limit) * 100;
+  const percentLeft = usage.copilot_calls_limit
+    ? ((queriesLeft ?? 0) / usage.copilot_calls_limit) * 100
+    : queriesLeft === 0
+      ? 0
+      : 100;
 
   return (
     <HoverCard.Root openDelay={300}>
@@ -65,7 +73,7 @@ const CopilotUsageInfo: FC = () => {
           sideOffset={5}
           side="top"
         >
-          {!hasOpenaiKey && (
+          {!personal && (
             <>
               <div className="flex items-center">
                 <Icon
@@ -83,9 +91,11 @@ const CopilotUsageInfo: FC = () => {
                   })}
                 />
                 <h3 className="font-bold">
-                  {(queriesLeft ?? 0) > 0
-                    ? `You have ${queriesLeft} daily queries left`
-                    : "Daily limit reached"}
+                  {queriesLeft === null
+                    ? "Daily token usage"
+                    : queriesLeft > 0
+                      ? `You have ${queriesLeft} daily queries left`
+                      : "Daily limit reached"}
                 </h3>
               </div>
               {usage.copilot_tokens_limit != null && (
@@ -94,35 +104,35 @@ const CopilotUsageInfo: FC = () => {
                   {usage.copilot_tokens_limit.toLocaleString()} daily tokens used
                 </p>
               )}
-              <p className="dark:text-light-100 text-light-600">
-                Add your own API keys for more usage.
-              </p>
+
               <p className="dark:text-dark-50 text-light-500">
                 Resets in <span className="font-bold">{timeLeft}</span>
               </p>
-              <div className="flex gap-1.5">
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  className="w-full dark:bg-dark-400 dark:hover:bg-dark-500"
-                  onClick={() => setApiKeyDialogOpen(true)}
-                >
-                  Add API Key
-                </Button>
-              </div>
+              {supportsPersonalKey && (
+                <div className="flex gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    className="w-full dark:bg-dark-400 dark:hover:bg-dark-500"
+                    onClick={() => setApiKeyDialogOpen(true)}
+                  >
+                    Add API Key
+                  </Button>
+                </div>
+              )}
             </>
           )}
-          {hasOpenaiKey && (
+          {personal && (
             <>
               <div className="flex items-center">
                 <Icon
                   id="info-outline-circle"
                   className="size-3 mr-1 text-brand-main"
                 />
-                <h3 className="font-bold">Using your OpenAI key</h3>
+                <h3 className="font-bold">Personal OpenAI billing</h3>
               </div>
               <p className="dark:text-light-100 text-light-600">
-                Copilot is using your OpenAI key for queries.
+                This model uses your saved OpenAI key.
               </p>
               <Button
                 size="xs"

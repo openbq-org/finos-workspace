@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 
 import { bridgeManager } from "../bridge/singleton.ts";
 import { SERVER_INSTRUCTIONS } from "../bridge/instructions.ts";

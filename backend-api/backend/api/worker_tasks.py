@@ -208,7 +208,7 @@ async def user_usage(reset_copilot_calls: bool = False):
             ) is None:
                 continue
 
-            if cache_data and (
+            if not reset_copilot_calls and cache_data and (
                 cache_data.number_copilot_calls_day_count
                 == updated_data.number_copilot_calls_day_count
                 and cache_data.number_copilot_tokens_day_count
@@ -218,18 +218,10 @@ async def user_usage(reset_copilot_calls: bool = False):
             ):
                 continue
 
-            update_query = (
-                update(UserUsage)
-                .where(UserUsage.user_uuid == user_uuid)
-                .values(
-                    number_copilot_calls_day_count=updated_data.number_copilot_calls_day_count
-                    or 0,
-                    number_copilot_tokens_day_count=updated_data.number_copilot_tokens_day_count
-                    or 0,
-                    total_file_upload_size_gb_count=updated_data.total_file_upload_size_gb_count
-                    or 0,
-                )
-            )
+            changes = {"total_file_upload_size_gb_count": updated_data.total_file_upload_size_gb_count or 0}
+            if reset_copilot_calls:
+                changes.update(number_copilot_calls_day_count=0, number_copilot_tokens_day_count=0)
+            update_query = update(UserUsage).where(UserUsage.user_uuid == user_uuid).values(**changes)
 
             try:
                 await db.execute(update_query)

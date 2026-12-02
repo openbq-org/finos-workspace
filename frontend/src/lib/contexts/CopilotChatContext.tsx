@@ -15,7 +15,6 @@ type CopilotContextType = {
     ((params?: HandleSubmitParams) => void) | undefined
   >;
   stopSubmitRef: MutableRefObject<(() => void) | undefined>;
-  commandRef: MutableRefObject<string>;
 };
 
 const CopilotContext = createContext<CopilotContextType | undefined>(undefined);
@@ -29,7 +28,6 @@ export const useCopilotContext = () => {
 };
 
 export function CopilotProvider({ children }: { children: ReactNode }) {
-  const commandRef = useRef(localStorage.getItem("command") || "");
   const handleSubmitRef = useRef<(params?: HandleSubmitParams) => void>(undefined);
   const stopSubmitRef = useRef<() => void>(undefined);
 
@@ -40,11 +38,10 @@ export function CopilotProvider({ children }: { children: ReactNode }) {
 
   const contextValue = useMemo(
     () => ({
-      commandRef,
       handleSubmitRef,
       stopSubmitRef,
     }),
-    [commandRef, handleSubmitRef, stopSubmitRef],
+    [handleSubmitRef, stopSubmitRef],
   );
 
   return (

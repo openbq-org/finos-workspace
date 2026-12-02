@@ -11,7 +11,7 @@ The AgGrid plugin has four widgets. Show the table and the SQL widgets in the ch
 
 ## The table component
 
-Use `ag-grid/table` to show rows in the conversation. The user can add the card to a dashboard as a widget that keeps its rows, so give it a clear name. For a handful of values, a table in your answer is enough.
+When the user asks to see rows as a table and `ag-grid/table` is offered, use it even for a few rows. Honor an explicit request for a static HTML or Markdown table. Give the grid a clear name so the user can recognize it when adding it to a dashboard.
 
 ```json
 {

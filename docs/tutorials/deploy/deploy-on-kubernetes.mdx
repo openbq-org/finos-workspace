@@ -105,6 +105,7 @@ data:
   WORKSPACE_PUBLIC_URL: https://api.workspace.example.com
   REDIS_URL: redis://valkey:6379
   AGENT_CORS_ORIGINS: https://workspace.example.com
+  AGENT_MCP_URL: http://agent-mcp:8787/mcp
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -122,7 +123,7 @@ data:
 ```
 
 - `DB_HOST` and `REDIS_HOST` name the Services from [Run MySQL and Valkey in the cluster](#run-mysql-and-valkey-in-the-cluster). With managed services, put their addresses here instead, and their passwords into `backend.env`.
-- `DEFAULT_MCP_SERVERS` gives the API the address of the agent's MCP server, which stays inside the cluster.
+- `DEFAULT_MCP_SERVERS` gives the API the address of the agent's MCP server, which stays inside the cluster. `AGENT_MCP_URL` gives the agent the same address, so the agent calls the server's tools itself; the two must match, and a NetworkPolicy must let the agent reach it.
 - `DEFAULT_MODEL` is written `<provider>:<model>`. [Pick the providers](../../features/agent/choose-the-agent-model.mdx#pick-the-providers) lists the providers and their keys.
 - `config.toml` names the first organization and its administrators, which the init step creates. It finds the organization by its name, so changing the name later creates a second organization.
 

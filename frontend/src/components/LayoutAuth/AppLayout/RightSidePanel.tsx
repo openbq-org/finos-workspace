@@ -15,7 +15,7 @@ import { useShallowThemeStore } from "~/lib/state/theme";
 import { type PanelsState, useLayoutPanelsState } from "./hooks/usePanelsState";
 
 function setIsDragging(isDragging = false) {
-  useStreamingStore.getState().dispatch?.({ isDragging });
+  useStreamingStore.setState({ isDragging });
 }
 
 export const RightSidePanel = forwardRef((_, _ref) => {

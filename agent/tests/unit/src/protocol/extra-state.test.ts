@@ -64,12 +64,13 @@ describe("readExtraState — what a client sends back", () => {
 
   it("keeps the document hits the tool reported, and drops the ones that are not", () => {
     const good = { id: "d1", type: "document", uri: "agent-doc://c/d1", title: "plan.pdf", page: 2, score: 0.58 };
+    const reranked = { ...good, page: 13, score: -1.514 };
     const out = readExtraState(
       tm({
-        document_hits: [good, null, { id: "d1", type: "document" }, { ...good, page: 0 }, { ...good, page: "2" }, { ...good, type: "web" }, { ...good, score: 7 }, "x"],
+        document_hits: [good, reranked, null, { id: "d1", type: "document" }, { ...good, page: 0 }, { ...good, page: "2" }, { ...good, type: "web" }, { ...good, score: Infinity }, "x"],
       }),
     );
-    expect(out.document_hits as unknown).toEqual([good]);
+    expect(out.document_hits as unknown).toEqual([good, reranked]);
   });
 
   it("keeps the citations that have what the loop reads from them, and drops the others", () => {
@@ -169,6 +170,7 @@ describe("EXTRA_STATE_KEYS", () => {
     documents_shipped: ["d1"],
     loaded_skill_slugs: ["s1"],
     loaded_tool_groups: ["sql"],
+    pending_tool_calls: [{ tool_name: "read_widget", server_id: "workspace", input_arguments: {} }],
     pending_bridge_calls: [{ function: "manage_dashboard", input_arguments: {} }],
     pending_workspace_calls: [{ tool_name: "read_widget", input_arguments: {} }],
     traceparent: "00-trace",

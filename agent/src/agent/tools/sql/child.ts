@@ -32,7 +32,7 @@ function runSqlOp(input: SqlChildInput): SqlChildOutput {
     case "execute_sql":
       return { text: runExecuteSql(input.args as { sql: string }, ctx), events };
     case "peek_table":
-      return { text: runPeekTable(input.args as { table_name?: string; limit?: number }, ctx), events };
+      return { text: runPeekTable(input.args as Parameters<typeof runPeekTable>[0], ctx), events };
     case "peek_column_values":
       return { text: runPeekColumnValues(input.args as { column: string; table_name?: string }, ctx), events };
     case "create_artifact":

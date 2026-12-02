@@ -1,10 +1,16 @@
+import { isDeepStrictEqual } from "node:util";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { z } from "zod";
 import type { EvalCase } from "../runner.ts";
 import type { ToolMessage, Widget } from "../../src/protocol/types.ts";
 import { llmJudge, noBadState, toolCalled, toolNeverCalled } from "../graders/index.ts";
 import { queryDocumentsDescription } from "../../mcp-server/src/tools/backend/documents/query-documents.ts";
-import { listDocumentsDescription } from "../../mcp-server/src/tools/backend/documents/list-documents.ts";
+import {
+  listDocumentsDescription,
+  listDocumentsHandler,
+  listDocumentsSchema,
+} from "../../mcp-server/src/tools/backend/documents/list-documents.ts";
 
 const IMAGE_PATH = join(import.meta.dirname, "..", "fixtures", "files", "table.png");
 const TABLE_PNG_B64 = readFileSync(IMAGE_PATH).toString("base64");
@@ -98,7 +104,57 @@ const LIST_DOCS_TOOL = {
   input_schema: { properties: {}, required: [] },
 };
 
+const freshAttachment: Widget = {
+  origin: "the backend",
+  widget_id: "file-95ec9fd5-6356-4ad5-a3d0-95f1523618d4",
+  name: "committee-minutes.pdf",
+  description: "",
+  params: [],
+  metadata: { extension: "pdf" },
+};
+
 export const fileWidgetCases: EvalCase[] = [
+  {
+    id: "fresh-attachment-filename-only",
+    description: "Identify an uploaded PDF in a new chat using only its attachment metadata.",
+    messages: [{ role: "human", content: "What did I attach? Just give me the filename." }],
+    workspace: { primary: [freshAttachment] },
+    tools: [LIST_DOCS_TOOL],
+    mcpFixture: {
+      server_id: LIST_DOCS_TOOL.server_id,
+      name: LIST_DOCS_TOOL.name,
+      execute: (args) => listDocumentsHandler(z.object(listDocumentsSchema).parse(args)),
+    },
+    graders: [
+      {
+        name: "answersWithOnlyTheFilename",
+        grader: (trace) => {
+          const answer = trace.finalText.trim();
+          const pass = ["", "`", "*", "**", "_", "__", "'", '"'].some(
+            (marker) => answer === `${marker}${freshAttachment.name}${marker}`,
+          );
+          return { pass, message: pass ? "Answered with the filename." : "Expected only the filename in the final answer." };
+        },
+      },
+      {
+        name: "listingUsesOnlyAttachmentMetadata",
+        grader: (trace) => {
+          const listing = trace.toolCalls.find((call) => call.serverToolName === "list_documents");
+          if (!listing) return { pass: true, message: "The agent used the visible attachment metadata directly." };
+          const docs = listing.parameters["x-agent-documents"];
+          const pass = isDeepStrictEqual(docs, [{
+            id: freshAttachment.widget_id,
+            name: freshAttachment.name,
+            format: "pdf",
+          }]);
+          return { pass, message: pass ? "Listed the attachment from metadata." : "The listing lacked the attachment metadata or included file data." };
+        },
+      },
+      toolNeverCalled("get_widget_data"),
+      toolNeverCalled("query_documents"),
+      noBadState(),
+    ],
+  },
   {
     id: "cold-pdf-loads-before-rag-query",
     description:

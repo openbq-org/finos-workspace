@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { EvalCase } from "../runner.ts";
 import {
   techWorkspace,
@@ -192,6 +193,74 @@ const macroDashboardWorkspace = {
 };
 
 export const workspaceContextCases: EvalCase[] = [
+  {
+    id: "dashboard-widget-setting-preserves-saved-overrides",
+    description: "Changing one plugin setting preserves the widget's other saved overrides.",
+    messages: [
+      { role: "human", content: "Turn off the floating filters on Coverage Universe." },
+      {
+        role: "tool",
+        function: "execute_agent_tool",
+        input_arguments: {
+          server_id: "workspace",
+          tool_name: "read_widget",
+          parameters: { widget_uuid: "coverage-universe" },
+        },
+        data: [{
+          items: [{
+            content: JSON.stringify({
+              ok: true,
+              data: {
+                widget_uuid: "coverage-universe",
+                widget: {
+                  name: "Coverage Universe",
+                  ui_args: { config: { floatingFilters: true, pageSize: 75 } },
+                },
+              },
+            }),
+          }],
+        }],
+      },
+    ],
+    workspace: sectorDashboardWorkspace,
+    workspaceState: sectorDashboardState,
+    tools: [{
+      name: "update_widget",
+      server_id: "workspace",
+      url: "",
+      description: "Update an existing dashboard widget.",
+      input_schema: {
+        properties: {
+          widget_uuid: { type: "string" },
+          ui_args: { type: "object" },
+          data_args: { type: "object" },
+          dry_run: { type: "boolean" },
+        },
+      },
+    }],
+    graders: [
+      {
+        name: "onlyRequestedSettingSent",
+        grader: (trace) => {
+          const writes = trace.toolCalls.filter((call) => call.serverToolName === "update_widget");
+          const args = writes[0]?.parameters;
+          const pass =
+            writes.length === 1 &&
+            args?.widget_uuid === "coverage-universe" &&
+            !args.dry_run &&
+            args.data_args == null &&
+            isDeepStrictEqual(args.ui_args, { config: { floatingFilters: false } });
+          return {
+            pass,
+            message: pass
+              ? "Only floatingFilters was sent."
+              : `Unexpected update: ${JSON.stringify(writes.map((call) => call.parameters))}`,
+          };
+        },
+      },
+      noBadState(),
+    ],
+  },
   {
     id: "deictic-show-earnings-on-aapl-dashboard",
     description:

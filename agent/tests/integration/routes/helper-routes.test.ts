@@ -5,14 +5,15 @@ interface Call {
   prompt: string;
   model?: string;
   maxTokens?: number;
+  personalOpenAiKey?: string;
 }
 const calls: Call[] = [];
 mock.module("../../../src/lib/llm.ts", { exports: {
   singleShotLlm: async (
     prompt: string,
-    opts?: { model?: string; maxTokens?: number; onUsage?: (u: { inputTokens: number; outputTokens: number; totalTokens: number }) => void },
+    opts?: { model?: string; personalOpenAiKey?: string; maxTokens?: number; onUsage?: (u: { inputTokens: number; outputTokens: number; totalTokens: number }) => void },
   ) => {
-    calls.push({ prompt, model: opts?.model, maxTokens: opts?.maxTokens });
+    calls.push({ prompt, model: opts?.model, maxTokens: opts?.maxTokens, personalOpenAiKey: opts?.personalOpenAiKey });
     if (!(opts?.model || process.env.DEFAULT_MODEL)) throw new Error("No model configured: set DEFAULT_MODEL.");
     opts?.onUsage?.({ inputTokens: 1, outputTokens: 1, totalTokens: 2 });
     return "A title";
@@ -79,6 +80,9 @@ function setup(extraEnv: Record<string, string> = {}) {
     app,
     authorized,
     tokens,
+    setPersonalKey: (key: string) => {
+      authorization = () => ({ ok: true, value: { allowed: true, deniedModel: null, deniedTools: [], disabledCapabilities: [], personalOpenAiKey: key } });
+    },
     denyModel: (denied: string) =>
       void (authorization = (model) => ({ ok: true, value: { allowed: model !== denied, deniedModel: model === denied ? denied : null, deniedTools: [], disabledCapabilities: [] } })),
   };
@@ -113,14 +117,14 @@ describe("the model of a helper", () => {
     const res = await post(t.app, TITLE, titleBody());
     expect(res.status).toBe(200);
     expect(modelsUsed()).toEqual(["test-provider:test-model"]);
-    expect(t.authorized).toHaveLength(0);
+    expect(t.authorized).toEqual([{ model: ENV.DEFAULT_MODEL, tools: [] }]);
   });
 
   it("is the default when the client names a model the deployment does not offer", async () => {
     const t = setup();
     await post(t.app, TITLE, titleBody("openai:an-expensive-model"));
     expect(modelsUsed()).toEqual(["test-provider:test-model"]);
-    expect(t.authorized).toHaveLength(0);
+    expect(t.authorized).toEqual([{ model: ENV.DEFAULT_MODEL, tools: [] }]);
   });
 
   it("is the model the client names when the deployment offers it and the user's roles allow it", async () => {
@@ -134,8 +138,16 @@ describe("the model of a helper", () => {
     const t = setup();
     t.denyModel("test-provider:role-denied");
     await post(t.app, TITLE, titleBody("test-provider:role-denied"));
-    expect(t.authorized).toHaveLength(1);
+    expect(t.authorized.map((request) => request.model)).toEqual(["test-provider:role-denied", ENV.DEFAULT_MODEL]);
     expect(modelsUsed()).toEqual(["test-provider:test-model"]);
+  });
+
+  it("uses the non-model fallback when the user's role denies the default", async () => {
+    const t = setup();
+    t.denyModel(ENV.DEFAULT_MODEL);
+    expect(await (await post(t.app, TITLE, titleBody())).json()).toBe("New Chat");
+    expect(calls).toHaveLength(0);
+    expect(t.tokens).toHaveLength(0);
   });
 
   it("holds for every helper route", async () => {
@@ -160,6 +172,14 @@ describe("the tokens of a helper", () => {
     const t = setup();
     await post(t.app, TITLE, titleBody());
     expect(t.tokens).toEqual([["alice-token", 2]]);
+  });
+
+  it("uses the user's authorized OpenAI credential for a personal helper call", async () => {
+    const t = setup({ AGENT_MODELS: "openai:test" });
+    t.setPersonalKey("test-key");
+    await post(t.app, TITLE, titleBody("openai:test"));
+    expect(calls.at(-1)).toMatchObject({ model: "openai:test", personalOpenAiKey: "test-key" });
+    expect(t.tokens).toHaveLength(0);
   });
 
   it("are counted for the file helper too", async () => {
@@ -238,7 +258,7 @@ describe("a helper with no model at all", () => {
     delete process.env.DEFAULT_MODEL;
     const res = await post(t.app, TITLE, titleBody("openai:not-offered"));
     expect(res.status).toBe(200);
-    expect(modelsUsed()).toEqual([undefined]);
+    expect(modelsUsed()).toEqual([]);
   });
 });
 

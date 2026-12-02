@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { searchChats } from "~/api/auth.api";
 import ChatSelection from "~/components/AI/ChatSelection";
+import { getChatStreamingState } from "~/components/AI/hooks/useStreaming";
 import { type Chat, useCopilotStore } from "~/lib/state/copilot";
 import { downloadChatAsMarkdown } from "~/lib/utils/chatExport";
 
@@ -181,6 +182,27 @@ describe("ChatSelection", () => {
     await waitFor(() => {
       expect(useCopilotStore.getState().currentChat).toBe(chatOlder.createdAt);
     });
+  });
+
+  it("can switch away from a generating chat and shows its status in the picker", async () => {
+    const active = getChatStreamingState(chatToday.uuid);
+    active.dispatch({ loading: true, command: "Next question" });
+    renderChatSelection();
+    const { dialog } = await openPopover();
+    const running = within(dialog).getByRole("button", { name: /Today Chat/ });
+    const idle = within(dialog).getByRole("button", { name: /Older Chat/ });
+    expect(running).toHaveTextContent("Generating");
+    expect(idle).not.toHaveTextContent("Generating");
+
+    await userEvent.click(idle);
+
+    expect(screen.getByRole("combobox")).toHaveTextContent("Older Chat");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(getChatStreamingState(chatToday.uuid)).toMatchObject({
+      loading: true,
+      command: "Next question",
+    });
+    active.dispatch({ loading: false, command: "" });
   });
 
   it("moves the highlight through the results with ArrowDown/ArrowUp and selects with Enter", async () => {

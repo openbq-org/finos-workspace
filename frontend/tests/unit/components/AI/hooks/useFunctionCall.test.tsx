@@ -4,6 +4,9 @@ import { apiClient } from "~/api/api";
 import { type Source, useBackendConnectorStore } from "~/lib/state/backendConnector";
 import type { CopilotCommandResultT } from "~/lib/state/copilot";
 import type { AddGenerativeWidgetInputArgumentsT, DataSourceT } from "~/lib/utils/ai";
+import { provideWidgetRows } from "~/lib/widgetRowsRegistry";
+import { usePluginRegistryStore } from "~/plugins/registry";
+import { PluginListingSchema } from "~/plugins/types";
 
 vi.mock("react-router-dom", () => ({
   useParams: vi.fn(() => ({ id: "test-dashboard-id" })),
@@ -59,6 +62,8 @@ vi.mock("~/lib/state/sharedApp", () => ({
 }));
 
 const mockAddArtifactToCurrentChat = vi.fn();
+const mockGetCurrentChat = vi.fn();
+const mockGetChat = vi.fn();
 
 vi.mock("~/lib/state/copilot", async (importOriginal) => {
   const actual = (await importOriginal()) as Record<string, unknown>;
@@ -71,6 +76,8 @@ vi.mock("~/lib/state/copilot", async (importOriginal) => {
     useCopilotStore: {
       getState: () => ({
         addArtifactToCurrentChat: mockAddArtifactToCurrentChat,
+        getCurrentChat: mockGetCurrentChat,
+        getChat: mockGetChat,
       }),
     },
   };
@@ -138,6 +145,10 @@ describe("useFunctionCall", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockAddArtifactToCurrentChat.mockClear();
+    mockGetCurrentChat.mockReturnValue({ uuid: "chat-1" });
+    mockGetChat.mockImplementation((uuid) =>
+      uuid === mockGetCurrentChat().uuid ? mockGetCurrentChat() : undefined,
+    );
     mockCreateWidget.mockClear();
     mockReadWidget.mockReset();
     mockGetDashboardWidgetData.mockReset();
@@ -159,6 +170,85 @@ describe("useFunctionCall", () => {
   };
 
   describe("getWidgetData", () => {
+    it("reads a requested chat artifact by UUID from the active chat", async () => {
+      mockGetCurrentChat.mockReturnValue({
+        uuid: "chat-1",
+        artifacts: [{ uuid: "old", type: "html", content: "<p>Report</p>" }],
+      });
+      const { result } = renderUseFunctionCall();
+      const source = {
+        origin: "Workspace",
+        id: "chat-artifact:chat-1:old",
+        input_args: {},
+      };
+      const [data] = await result.current.getWidgetData([source]);
+      expect(data).toMatchObject({
+        items: [
+          {
+            content: "<p>Report</p>",
+            data_format: { data_type: "object", parse_as: "html" },
+          },
+        ],
+      });
+      mockGetCurrentChat.mockReturnValue({
+        uuid: "chat-2",
+        artifacts: [{ uuid: "old", type: "text", content: "Different chat" }],
+      });
+      const [missing] = await result.current.getWidgetData([source]);
+      expect(missing).toHaveProperty("error_type");
+      mockGetChat.mockReturnValueOnce({
+        uuid: "chat-1",
+        artifacts: [{ uuid: "old", type: "html", content: "<p>Report</p>" }],
+      });
+      const [background] = await result.current.getWidgetData([source], "chat-1");
+      expect(background).toMatchObject({ items: [{ content: "<p>Report</p>" }] });
+      expect(mockGetChat).toHaveBeenLastCalledWith("chat-1");
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("retains a WebP widget response as image bytes", async () => {
+      mockGetAppWidget.mockReturnValue({
+        widgetId: "figure",
+        name: "Figure",
+        type: "html",
+        endpoint: "https://reference-backend.test/figure",
+      });
+      vi.mocked(fetch).mockResolvedValue(
+        new Response(new Uint8Array([0, 127, 255]), {
+          headers: { "content-type": "image/webp" },
+        }),
+      );
+      const { result } = renderUseFunctionCall();
+      const [source] = await result.current.getWidgetData([
+        { origin: "Reference Backend", id: "figure", input_args: {} },
+      ]);
+      expect(source).toMatchObject({
+        items: [{ content: "AH//", data_format: { data_type: "webp" } }],
+      });
+    });
+
+    it("loads a plugin image artifact from its own chat", async () => {
+      mockGetCurrentChat.mockReturnValue({
+        uuid: "chat-1",
+        artifacts: [
+          {
+            uuid: "figure",
+            type: "plugin",
+            data: { file: { name: "plot.gif", mime: "image/gif", base64: "R0lG" } },
+          },
+        ],
+      });
+      const { result } = renderUseFunctionCall();
+      const [source] = await result.current.getWidgetData([
+        { origin: "Workspace", id: "chat-artifact:chat-1:figure", input_args: {} },
+      ]);
+      expect(source).toMatchObject({
+        items: [
+          { content: "R0lG", data_format: { data_type: "gif", filename: "plot.gif" } },
+        ],
+      });
+    });
+
     it("uses cached non-empty HTML string data", async () => {
       mockCheckWidgetSignature.mockReturnValue(true);
       mockReadWidget.mockReturnValue({
@@ -293,6 +383,121 @@ describe("useFunctionCall", () => {
       expect(new Headers(otherInit.headers).has("X-API-KEY")).toBe(false);
 
       useBackendConnectorStore.setState({ apiSources: [] });
+    });
+
+    it("asks a plugin card for all of its rows when it offers them", async () => {
+      const rows = Array.from({ length: 5000 }, (_, i) => ({ id: i, value: i * 2 }));
+      mockCheckWidgetSignature.mockReturnValue(true);
+      const withdraw = provideWidgetRows("plugin-card-uuid", async () => rows);
+      const { result } = renderUseFunctionCall();
+      const source = {
+        origin: "Reference Backend",
+        id: "positions_file",
+        widget_uuid: "plugin-card-uuid",
+        input_args: {},
+      };
+
+      await act(async () => {
+        await expect(result.current.getWidgetData([source])).resolves.toEqual([
+          { items: [{ content: JSON.stringify(rows) }] },
+        ]);
+      });
+      expect(mockReadWidget).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+
+      withdraw();
+      const failing = provideWidgetRows("plugin-card-uuid", () =>
+        Promise.reject(new Error("copilotRows did not answer in time")),
+      );
+      await act(async () => {
+        await expect(result.current.getWidgetData([source])).resolves.toEqual([
+          {
+            error_type: "unexpected_error",
+            content: "copilotRows did not answer in time",
+          },
+        ]);
+      });
+      failing();
+    });
+
+    it("does not re-fetch a file that only a plugin can read", async () => {
+      usePluginRegistryStore.getState().setListing(
+        PluginListingSchema.parse({
+          enabled: true,
+          etag: "1",
+          plugins: [
+            {
+              id: "grid-kit",
+              version: "1.0.0",
+              name: "Grid kit",
+              digest: `sha256-${"A".repeat(43)}`,
+              entry: { module: "entry.js", styles: [] },
+              files: { "entry.js": { size: 10, sha256: "a".repeat(64) } },
+              csp: {},
+              widgets: [
+                {
+                  id: "file",
+                  name: "File",
+                  handles: [{ type: "grid-file", response: { accepts: "file" } }],
+                  permissions: ["core:data:read"],
+                },
+              ],
+            },
+          ],
+          vizHandlers: { "grid-file": { plugin: "grid-kit", widget: "file" } },
+        }),
+      );
+      mockGetAppWidget.mockReturnValue({
+        widgetId: "positions_file",
+        name: "Positions",
+        type: "grid-file",
+        endpoint: "https://reference-backend.test/positions.xlsx",
+      });
+
+      const { result } = renderUseFunctionCall();
+      let response:
+        | Awaited<ReturnType<typeof result.current.getWidgetData>>
+        | undefined;
+      await act(async () => {
+        response = await result.current.getWidgetData([
+          { origin: "Reference Backend", id: "positions_file", input_args: {} },
+        ]);
+      });
+      expect(required(response)[0]).toMatchObject({
+        error_type: "not_found",
+        content: expect.stringContaining("its rows come only from its card"),
+      });
+      expect(fetch).not.toHaveBeenCalled();
+      usePluginRegistryStore.getState().clear();
+    });
+
+    it.each([
+      [
+        () => mockGetPreSignedUrl.mockResolvedValueOnce({}),
+        "incomplete download link or filename",
+      ],
+      [
+        () =>
+          mockGetPreSignedUrl.mockRejectedValueOnce({
+            isAxiosError: true,
+            response: { status: 503 },
+          }),
+        "HTTP 503",
+      ],
+    ] as const)("reports the file service failure for an unreadable attachment", async (setup, message) => {
+      setup();
+      const { result } = renderUseFunctionCall();
+      const [source] = await result.current.getWidgetData([
+        {
+          origin: "the backend",
+          id: "file-891acdc9-d893-47b8-82ce-4ff573db84a2",
+          input_args: {},
+        },
+      ]);
+      expect(source).toMatchObject({
+        error_type: "gateway_error",
+        content: expect.stringContaining(message),
+      });
     });
 
     it("resolves dropped-file widgets from the widget id, not the composer store", async () => {
@@ -1472,6 +1677,13 @@ describe("useFunctionCall", () => {
 });
 
 describe("convertToCopilotData pattern", () => {
+  it("keeps the media type of wrapped widget data items", () => {
+    const data = {
+      items: [{ url: "https://files.test/chart", data_format: { data_type: "webp" } }],
+    };
+    expect(convertToCopilotData(data)).toEqual(data);
+  });
+
   it("should convert array data", () => {
     const data = [{ value: 1 }, { value: 2 }];
     const jsonString = JSON.stringify(data);

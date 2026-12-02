@@ -1,50 +1,32 @@
 # FINOS Workspace chart colors skill
 
-1. **Fix the outer wrapper first**: same rule as tables — apply the theme
-background to the outermost element (`html`, `body`, `#root`), not just
-an inner chart container. Reset `margin: 0` on `html`/`body`, wrapper
-`width: 100%`, `min-height: 100%`.
-2. **Use these exact colors** (sampled from the real FINOS Workspace UI):
+## Choose a renderer
 
-Backgrounds:
+Use the renderer the user asks for when it is available. For a chart in chat, prefer a component that supports the requested chart unless the user asks for HTML/SVG. Load the components group when it is listed to inspect the component IDs and data schemas. For example, if `plotly-charts/chart` is offered, use `show_plugin_artifact` with that component for bars, lines, points or pie slices. Follow its schema for the traces and let the component apply its theme.
 
-- Light theme chart area: `#FFFFFF`
-- Dark theme chart area: `#0b2432`
-Axis labels / legend text:
-- Light theme: `#191D1F`
-- Dark theme: `#FFFFFF`
-Gridlines (horizontal reference lines):
-- Light theme: `#E8E8E9`
-- Dark theme: `#515153`
-Series/line color palette — identical in both themes, a fixed 10-color
-cycle. Assign colors in this exact order; if there are more than 10
-series, repeat the cycle from color 1:
+For a requested HTML/SVG chart, or when no offered component supports the chart, use `create_html_artifact` from the render group. If a named renderer is unavailable, say so and identify an HTML fallback as a static chart. If the user requires that renderer exclusively, explain its availability.
 
-1. `#5F8ED6` (blue)
-2. `#F2A450` (orange)
-3. `#5D9B5C` (green)
-4. `#61BCDD` (cyan)
-5. `#DECD43` (yellow)
-6. `#8F6BC5` (purple)
-7. `#B5B5B5` (gray)
-8. `#B060A3` (magenta/pink)
-9. `#846430` (brown/olive)
-10. `#DD5F58` (red)
+## Draw a static HTML/SVG chart
 
-3. **Detect the active theme** (light/dark) from the workspace context
-and apply the matching background/text/gridline set above — series colors
-don't change between themes, only the chrome around them does.
+Use the supplied or queried data. Embed the SVG and its CSS in the HTML. Give the chart a responsive `viewBox`, label the axes and include units when known.
 
-4. **Legend**: small line swatch + label, same text color as axis labels,
-wraps across multiple rows when there are many series — not a boxed/
-bordered legend, no legend background fill.
+Apply the light theme in CSS by default. Override the colors with `@media (prefers-color-scheme: dark)` inside the artifact. Apply the background to `html`, `body` and the outer chart wrapper, reset the body margin to zero, and give the wrapper full width and at least 100% height.
 
-## Output Format
+| Element | Light | Dark |
+|---|---|---|
+| Chart and wrapper background | `#FFFFFF` | `#0b2432` |
+| Axis labels and legend text | `#191D1F` | `#FFFFFF` |
+| Gridlines | `#E8E8E9` | `#515153` |
 
-- Chart background, axis text, and gridlines match the currently active
-theme using only the colors listed above.
-- Series use the fixed 10-color palette in order; once exhausted,
-additional series can use randomly generated colors, unchanged across
-themes.
-- No white or unstyled space visible anywhere around the chart in dark
-mode.
+Assign series colors in display order using this fixed cycle in both themes. After the tenth series, start again at the first color. Match each legend swatch to its series, and let the unboxed legend wrap across lines.
+
+1. `#5F8ED6`
+2. `#F2A450`
+3. `#5D9B5C`
+4. `#61BCDD`
+5. `#DECD43`
+6. `#8F6BC5`
+7. `#B5B5B5`
+8. `#B060A3`
+9. `#846430`
+10. `#DD5F58`

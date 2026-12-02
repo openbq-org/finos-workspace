@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "~/api/api";
 import {
   type CreateWidgetParams,
+  pluginArtifactWidgetParams,
   useCreateWidgetFromArtifact,
 } from "~/components/AI/hooks/useCreateWidgetFromArtifact";
 import { useCopilotStore } from "~/lib/state/copilot";
@@ -116,6 +117,77 @@ describe("useCreateWidgetFromArtifact", () => {
           }),
         );
       });
+    });
+
+    it("places a plugin artifact that the agent asked for on the dashboard, linked to its chat artifact", async () => {
+      usePluginRegistryStore.getState().setListing(
+        PluginListingSchema.parse({
+          enabled: true,
+          etag: "1",
+          plugins: [
+            {
+              id: "chart-kit",
+              version: "1.0.0",
+              name: "Chart kit",
+              digest: `sha256-${"A".repeat(43)}`,
+              entry: { module: "entry.js", styles: [] },
+              files: { "entry.js": { size: 10, sha256: "a".repeat(64) } },
+              csp: {},
+              widgets: [
+                {
+                  id: "bars",
+                  name: "Bars",
+                  permissions: ["core:data:read"],
+                  grid: { w: 20, h: 10 },
+                  artifact: { description: "Bars", data: { type: "object" } },
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      const params = pluginArtifactWidgetParams(
+        {
+          type: "plugin",
+          uuid: "artifact-1",
+          name: "Sales bars",
+          description: "Sales by month",
+          plugin: { id: "chart-kit", widget: "bars" },
+          data: { rows: [{ x: "a", y: 1 }] },
+          add_to_dashboard: true,
+        },
+        "chat-1",
+      );
+      expect(params).toMatchObject({
+        widgetType: "plugin",
+        pluginArtifact: { plugin: { id: "chart-kit", widget: "bars" } },
+        artifact: { uuid: "artifact-1", name: "Sales bars", chatUuid: "chat-1" },
+      });
+
+      const { result } = renderHook(() => useCreateWidgetFromArtifact());
+      await act(async () => {
+        await result.current.createWidgetWithMetadata(params, {
+          name: "Sales bars",
+          description: "Sales by month",
+        });
+      });
+
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(mockAddWidget).toHaveBeenCalledWith(
+        "dashboard-123",
+        expect.objectContaining({
+          name: "Sales bars",
+          widgetId: "plugin:chart-kit:bars",
+          storage: expect.objectContaining({
+            fromArtifact: {
+              artifactUuid: "artifact-1",
+              name: "Sales bars",
+              chatUuid: "chat-1",
+            },
+            plugin: { data: { rows: [{ x: "a", y: 1 }] } },
+          }),
+        }),
+      );
     });
 
     it("adds a plugin artifact as a full-width plugin widget that holds its data, without asking the agent for a name", async () => {

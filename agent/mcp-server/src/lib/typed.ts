@@ -63,6 +63,7 @@ export function errorItem(args: {
   code: string;
   message: string;
   retryable?: boolean;
+  documentId?: string;
 }): ContentItem {
   return {
     type: "text",
@@ -70,6 +71,7 @@ export function errorItem(args: {
       $agent_kind: "error",
       error: {
         code: args.code,
+        ...(args.documentId && { documentId: args.documentId }),
         message: args.message,
         retryable: args.retryable ?? false,
       },

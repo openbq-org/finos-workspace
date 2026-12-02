@@ -262,13 +262,13 @@ describe("workspace bridge — generic dispatch", () => {
     const data = bridgeCalls[0]!.data as {
       function?: string;
       extra_state?: {
-        pending_bridge_calls?: Array<{ function: string; input_arguments: Record<string, unknown> }>;
+        pending_tool_calls?: Array<{ tool_name: string; input_arguments: Record<string, unknown> }>;
       };
     };
     expect(data.function).toBe("add_widget_to_dashboard");
-    expect(data.extra_state?.pending_bridge_calls).toEqual([
+    expect(data.extra_state?.pending_tool_calls).toEqual([
       {
-        function: "manage_navigation_bar",
+        tool_name: "manage_navigation_bar",
         input_arguments: { operation: "add_tabs", tabs: [{ name: "Options" }] },
       },
     ]);

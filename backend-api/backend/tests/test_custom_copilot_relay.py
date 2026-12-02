@@ -58,7 +58,10 @@ async def agent_server():
                 server.closed += 1
                 return web.Response(status=499)
             await asyncio.sleep(0.05)
-        return web.json_response({"received": len(body)}, headers={"X-Trace-Id": "t-1", "X-Completion-Id": "c-1"})
+        return web.json_response(
+            {"received": len(body)},
+            headers={"X-Trace-Id": "t-1", "X-Completion-Id": "c-1", "X-Copilot-Billing": "personal-openai"},
+        )
 
     async def stream(request):
         server.seen.append({"method": request.method, "path": request.path_qs, "headers": lowered(request)})
@@ -334,6 +337,8 @@ class TestTheRelay:
         assert SECRET not in json.dumps(dict(response.headers))
         assert response.headers["x-trace-id"] == "t-1"
         assert "X-Completion-Id" in response.headers["access-control-expose-headers"]
+        assert "X-Copilot-Billing" in response.headers["access-control-expose-headers"]
+        assert response.headers["x-copilot-billing"] == "personal-openai"
 
     @pytest.mark.asyncio
     async def test_the_browsers_preflight_for_a_relayed_call_is_answered(self, developer):

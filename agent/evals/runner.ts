@@ -8,13 +8,14 @@ import type {
   ChatMessage,
   ToolMessage,
   AgentTool,
+  PluginArtifactEntry,
   WorkspaceState,
   SkillCatalogEntry,
   SkillPayload,
   UploadedDocument,
 } from "../src/protocol/types.ts";
 import type { LanguageModel } from "ai";
-import { runEvalCase, type Trace } from "./trace.ts";
+import { runEvalCase, type EvalMcpFixture, type Trace } from "./trace.ts";
 import type { GraderSpec, GradeResult } from "./graders/index.ts";
 import { ALL_CASES, CASE_GROUPS } from "./cases/index.ts";
 import { renderReport, type CaseReport, type TrialReport } from "./report.ts";
@@ -26,10 +27,12 @@ export interface EvalCase {
   workspace?: { primary?: Widget[]; secondary?: Widget[]; extra?: Widget[] };
   workspaceState?: WorkspaceState | null;
   tools?: AgentTool[];
+  mcpFixture?: EvalMcpFixture;
   promptSuggestionsEnabled?: boolean;
   suggestionsVia?: "inline" | "tool";
   skillsCatalog?: SkillCatalogEntry[];
   selectedSkills?: SkillPayload[];
+  pluginArtifacts?: PluginArtifactEntry[];
   urls?: string[];
   context?: unknown[];
   documents?: UploadedDocument[];
@@ -139,10 +142,12 @@ async function runCase(
       widgets: ec.workspace,
       workspaceState: ec.workspaceState ?? null,
       tools: ec.tools,
+      mcpFixture: ec.mcpFixture,
       promptSuggestionsEnabled: ec.promptSuggestionsEnabled,
       suggestionsVia: ec.suggestionsVia,
       skillsCatalog: ec.skillsCatalog,
       selectedSkills: ec.selectedSkills,
+      pluginArtifacts: ec.pluginArtifacts,
       urls: ec.urls,
       context: ec.context,
       documents: ec.documents,

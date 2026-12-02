@@ -62,8 +62,9 @@ function mockCopilotStore(overrides: {
 
   (useShallowCopilotStore as Mock).mockImplementation((selector) =>
     selector({
+      getCurrentChat: () => ({ uuid: "active-chat" }),
       selectedCopilot: agentId ? { id: agentId, models } : null,
-      selectedModelByAgent,
+      getSelectedModelForAgent: (id: string) => selectedModelByAgent[id],
       setSelectedModelForAgent,
     }),
   );
@@ -124,6 +125,7 @@ describe("ModelPicker", () => {
       expect(setSelectedModelForAgent).toHaveBeenCalledWith(
         "test-agent",
         "openai:gpt-4o-mini",
+        "active-chat",
       );
     });
 
@@ -151,6 +153,7 @@ describe("ModelPicker", () => {
   it("renders nothing when no agent selected", () => {
     (useShallowCopilotStore as Mock).mockImplementation((selector) =>
       selector({
+        getCurrentChat: () => ({ uuid: "active-chat" }),
         selectedCopilot: null,
         selectedModelByAgent: {},
         setSelectedModelForAgent: vi.fn(),
@@ -201,6 +204,7 @@ describe("ModelPicker", () => {
     expect(setSelectedModelForAgent).toHaveBeenCalledWith(
       "test-agent",
       "openai:gpt-4o",
+      "active-chat",
     );
   });
 
@@ -215,6 +219,7 @@ describe("ModelPicker", () => {
     expect(setSelectedModelForAgent).toHaveBeenCalledWith(
       "test-agent",
       "openrouter:anthropic/claude-sonnet-4.6",
+      "active-chat",
     );
   });
 

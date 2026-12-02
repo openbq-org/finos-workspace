@@ -5,18 +5,11 @@ export function sanitizeName(name: string): string {
     .toLowerCase();
 }
 
-export const TYPE_SAMPLE_LIMIT = 500;
+export const MAX_SQL_TABLE_ROWS = 200_000;
 
-function inferSqlType(rows: Record<string, unknown>[], key: string): string {
-  const cap = Math.min(rows.length, TYPE_SAMPLE_LIMIT);
-  for (let i = 0; i < cap; i++) {
-    const v = rows[i][key];
-    if (v == null) continue;
-    if (typeof v === "number") return Number.isInteger(v) ? "INTEGER" : "REAL";
-    if (typeof v === "boolean") return "INTEGER";
-    return "TEXT";
-  }
-  return "TEXT";
+export function sqlSizeLimit(name: string, rows: number): string | undefined {
+  if (rows <= MAX_SQL_TABLE_ROWS) return undefined;
+  return `Table "${name}" has ${rows} source rows and exceeds the ${MAX_SQL_TABLE_ROWS} row limit. 0 rows loaded for SQL. Filter or aggregate at the source.`;
 }
 
 export interface TableInfo {
@@ -25,27 +18,35 @@ export interface TableInfo {
   rowCount: number;
 }
 
-function dedupColumnNames<T extends { name: string }>(cols: T[]): T[] {
-  const seen = new Map<string, number>();
-  return cols.map((col) => {
-    const count = (seen.get(col.name) ?? 0) + 1;
-    seen.set(col.name, count);
-    return count === 1 ? col : { ...col, name: `${col.name}_${count}` };
-  });
-}
-
 export function analyzeTable(
   name: string,
   rows: Record<string, unknown>[],
 ): TableInfo {
-  const tableName = sanitizeName(name) || "data";
-  const originalKeys = Object.keys(rows[0] ?? {});
-  const columns = dedupColumnNames(
-    originalKeys.map((key) => ({
-      name: sanitizeName(key),
-      originalName: key,
-      type: inferSqlType(rows, key),
-    })),
-  );
-  return { tableName, columns, rowCount: rows.length };
+  const types = new Map<string, string | null>();
+  for (const row of rows) {
+    for (const key in row) {
+      if (!Object.hasOwn(row, key)) continue;
+      const previous = types.get(key);
+      if (previous === "ANY") continue;
+      const value = row[key];
+      let type: string | null = null;
+      if (typeof value === "number") type = Number.isSafeInteger(value) ? "INTEGER" : "REAL";
+      else if (typeof value === "boolean") type = "INTEGER";
+      else if (value != null) type = "TEXT";
+      if (!previous) types.set(key, type);
+      else if (type && type !== previous) types.set(key, type === "TEXT" || previous === "TEXT" ? "ANY" : "REAL");
+    }
+  }
+  const used = new Set<string>();
+  const suffixes = new Map<string, number>();
+  const columns = Array.from(types, ([originalName, type]) => {
+    const base = sanitizeName(originalName) || "column";
+    let name = base;
+    let suffix = suffixes.get(base) ?? 1;
+    while (used.has(name)) name = `${base}_${++suffix}`;
+    suffixes.set(base, suffix);
+    used.add(name);
+    return { name, originalName, type: type ?? "TEXT" };
+  });
+  return { tableName: sanitizeName(name) || "data", columns, rowCount: rows.length };
 }

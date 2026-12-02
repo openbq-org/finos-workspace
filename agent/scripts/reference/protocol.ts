@@ -2,7 +2,7 @@ import { MAX_INLINE_TEXT_CHARS, MAX_TOOL_RESULT_CHARS } from "../../src/agent/cl
 import { MAX_CACHED_TABLE_ROWS, ROWS_TTL_SECONDS, WIDGET_DATA_TTL_SECONDS } from "../../src/agent/row-cache.ts";
 import { CORE_TOOLS, STATIC_GROUPS } from "../../src/agent/tool-groups.ts";
 import { MAX_STATUS_TABLE_ROWS } from "../../src/agent/tool-status.ts";
-import { MAX_SQL_TABLE_ROWS } from "../../src/agent/tools/sql/db.ts";
+import { MAX_SQL_TABLE_ROWS } from "../../src/sql/loader.ts";
 import { DEFAULT_MAX_BYTES, MAX_REDIRECTS } from "../../src/lib/safe-fetch.ts";
 import { HISTORY_RENDER_MAX_CHARS, TYPED_ITEM_KINDS } from "../../src/mcp/results.ts";
 import { MAX_TOKEN_CHARS, REJECTED_SECONDS, SIGN_IN_MAX_CONCURRENT, SIGN_IN_MAX_WAITING } from "../../src/auth/middleware.ts";
@@ -14,7 +14,7 @@ import { CITED_SCORE_SHARE, MAX_CITED_PAGES } from "../../src/protocol/citations
 import { WORKSPACE_BRIDGE_COMMANDS } from "../../src/protocol/bridge-commands.ts";
 import { EXTRA_STATE_KEYS } from "../../src/protocol/extra-state.ts";
 import { SSE_EVENT_TYPES, type SSEEventType } from "../../src/protocol/types.ts";
-import { TYPE_SAMPLE_LIMIT } from "../../src/sql/loader.ts";
+import { SQL_PREVIEW_CHARS } from "../../src/agent/row-preview.ts";
 import { MAX_IMAGE_B64_CHARS, URL_DOWNLOAD_TIMEOUT_MS, XLSX_TIMEOUT_MS } from "../../src/widgets/parse.ts";
 import { QueryRequestSchema, WidgetSchema } from "../../src/routes/query.ts";
 import { type SchemaField, schemaFields } from "./schema.ts";
@@ -91,6 +91,7 @@ const EXTRA_STATE_REFERENCE: Record<(typeof EXTRA_STATE_KEYS)[number], string> =
   loaded_skill_slugs: "The skills that the model has loaded.",
   loaded_tool_groups: "The groups of tools that the model has loaded.",
   pending_bridge_calls: "Calls of the agent's own bridge commands that the model asked for in one step and the agent has not yet emitted.",
+  pending_tool_calls: "The remaining calls of a model step, in order, with each MCP tool bound to its server.",
   pending_workspace_calls: "Calls of the Workspace's tools that the model asked for in one step and the agent has not yet emitted.",
   traceparent: "The trace context of the turn's first request, so that all requests of a turn share one trace.",
   turn_usage: "The tokens that the turn has used, so that the usage the agent reports to the Workspace API covers the whole turn.",
@@ -145,7 +146,7 @@ export function collectProtocol(): ProtocolReference {
       downloadMaxRedirects: MAX_REDIRECTS,
       xlsxTimeoutMs: XLSX_TIMEOUT_MS,
       maxImageBase64Chars: MAX_IMAGE_B64_CHARS,
-      typeSampleRows: TYPE_SAMPLE_LIMIT,
+      sqlPreviewChars: SQL_PREVIEW_CHARS,
     },
   };
 }

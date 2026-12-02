@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, mock } from "node:test";
+import { describe, it, before, after, beforeEach, mock } from "node:test";
 import { expect } from "expect";
 
 let nextLlm: () => Promise<string> = async () => "default";
@@ -32,6 +32,15 @@ function app() {
   a.route("/", codeRouter);
   return a;
 }
+
+const previousModel = process.env.DEFAULT_MODEL;
+before(() => {
+  process.env.DEFAULT_MODEL = "test-provider:mock";
+});
+after(() => {
+  if (previousModel === undefined) delete process.env.DEFAULT_MODEL;
+  else process.env.DEFAULT_MODEL = previousModel;
+});
 
 beforeEach(() => {
   nextLlm = async () => "default";

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CopilotContext } from "~/components/AI/CopilotContext";
@@ -6,19 +6,19 @@ import { useCopilotStore } from "~/lib/state/copilot";
 import { useCopilotAccessStore } from "~/lib/state/copilotAccess";
 
 const {
-  mockFetchDefaultAgent,
+  mockBuiltinDescriptor,
   mockShowNotification,
   mockUseShallowCopilotStore,
   mockUseShallowCopilotDataStore,
 } = vi.hoisted(() => ({
-  mockFetchDefaultAgent: vi.fn(),
+  mockBuiltinDescriptor: vi.fn(),
   mockShowNotification: vi.fn(),
   mockUseShallowCopilotStore: vi.fn(),
   mockUseShallowCopilotDataStore: vi.fn(),
 }));
 
-vi.mock("~/api/auth.api", () => ({
-  fetchDefaultAgent: (...args: unknown[]) => mockFetchDefaultAgent(...args),
+vi.mock("~/components/AI/hooks/useBuiltinAgentDescriptor", () => ({
+  useBuiltinAgentDescriptor: (...args: unknown[]) => mockBuiltinDescriptor(...args),
 }));
 
 vi.mock("~/components/Tooltip", () => ({
@@ -58,13 +58,25 @@ vi.mock("~/components/ds/atoms/Popover", () => ({
 }));
 
 vi.mock("~/components/ds/atoms/Select", () => ({
-  SelectRoot: ({ children, value }: { children: ReactNode; value?: string }) => (
-    <div data-value={value}>{children}</div>
+  SelectRoot: ({
+    children,
+    value,
+    onValueChange,
+  }: {
+    children: ReactNode;
+    value?: string;
+    onValueChange: (value: string) => void;
+  }) => (
+    <select value={value} onChange={(e) => onValueChange(e.target.value)}>
+      {children}
+    </select>
   ),
-  SelectTrigger: ({ children }: { children: ReactNode }) => <button>{children}</button>,
+  SelectTrigger: () => null,
   SelectValue: () => null,
-  SelectContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  SelectItem: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  SelectContent: ({ children }: { children: ReactNode }) => <>{children}</>,
+  SelectItem: ({ children, value }: { children: ReactNode; value: string }) => (
+    <option value={value}>{children}</option>
+  ),
 }));
 
 vi.mock("~/components/AI/hooks/useCopilotAddToContext", () => ({
@@ -121,7 +133,7 @@ let copilotDataStoreState: CopilotDataStoreState;
 
 describe("CopilotContext", () => {
   beforeEach(() => {
-    mockFetchDefaultAgent.mockResolvedValue(undefined);
+    mockBuiltinDescriptor.mockReturnValue(undefined);
     mockShowNotification.mockReset();
 
     copilotStoreState = {
@@ -198,6 +210,11 @@ describe("CopilotContext", () => {
           },
         },
         customFeatureStates: { model: "large" },
+        currentChat: 1,
+        chats: [
+          { uuid: "one", createdAt: 1, label: "One", messages: [] },
+          { uuid: "two", createdAt: 2, label: "Two", messages: [] },
+        ],
       });
     });
 
@@ -206,10 +223,20 @@ describe("CopilotContext", () => {
       openSettings();
 
       expect(screen.queryByText("Large")).not.toBeInTheDocument();
-      expect(screen.getByText("Small").closest("[data-value]")).toHaveAttribute(
-        "data-value",
-        "small",
-      );
+      expect(screen.getByRole("combobox")).toHaveValue("small");
+    });
+
+    it("restores each chat's model when the user switches chats", () => {
+      grant("small", "large");
+      openSettings();
+      const select = screen.getByRole("combobox");
+      expect(select).toHaveValue("large");
+      fireEvent.change(select, { target: { value: "small" } });
+      expect(select).toHaveValue("small");
+      act(() => useCopilotStore.getState().setCurrentChat(2));
+      expect(select).toHaveValue("large");
+      act(() => useCopilotStore.getState().setCurrentChat(1));
+      expect(select).toHaveValue("small");
     });
 
     it("shows no model setting when the user's roles grant no model", () => {

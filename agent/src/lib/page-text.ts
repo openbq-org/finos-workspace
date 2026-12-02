@@ -29,6 +29,24 @@ export function excerpt(text: string, max: number): string {
   return head;
 }
 
+export function searchPassages(text: string): Array<{ text: string; start: number }> {
+  const size = 800;
+  const passages: Array<{ text: string; start: number }> = [];
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(start + size, text.length);
+    if (end < text.length) {
+      const nearEnd = text.slice(start + Math.floor(size / 2), end);
+      const separator = Math.max(nearEnd.lastIndexOf("\n"), nearEnd.lastIndexOf(" "));
+      if (separator >= 0) end -= nearEnd.length - separator - 1;
+      else if (/^[\uDC00-\uDFFF]$/.test(text[end])) end--;
+    }
+    const passage = text.slice(start, end);
+    if (passage.trim()) passages.push({ text: passage, start });
+    start = end;
+  }
+  return passages;
+}
+
 export const MAX_COUNTED_MATCHES = 1000;
 
 interface TextMatch {

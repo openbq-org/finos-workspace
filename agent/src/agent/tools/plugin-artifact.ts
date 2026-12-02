@@ -56,13 +56,17 @@ export function pluginArtifactSchema(catalog: readonly PluginArtifactEntry[]) {
       .string()
       .optional()
       .describe("The property of data that receives the rows of sql or from_table_id. Required with them."),
+    add_to_dashboard: z
+      .boolean()
+      .optional()
+      .describe("true when the user asks for the component on the dashboard: it is also placed on the current dashboard as a widget."),
   });
 }
 
 export const pluginArtifactDescription =
-  "Show a plugin's component (a chart or another view) in the chat, filled with data you have: " +
+  "Show a plugin table, chart or other component in chat, filled with data you have: " +
   "pass `data` as the component's schema says, or rows from the loaded tables with `sql`/`from_table_id` and `rows_key`. " +
-  "The user can add the card to a dashboard as a widget. Do not repeat the data in your answer.";
+  "The user can add the card to a dashboard as a widget, and `add_to_dashboard` places it on the current dashboard for them. Do not repeat the data in your answer.";
 
 export interface PluginArtifactArgs {
   component: string;
@@ -73,6 +77,7 @@ export interface PluginArtifactArgs {
   sql?: string;
   from_table_id?: string;
   rows_key?: string;
+  add_to_dashboard?: boolean;
 }
 
 export interface PluginArtifactContext {
@@ -100,7 +105,12 @@ export function runPluginArtifact(args: PluginArtifactArgs, ctx: PluginArtifactC
   const data: Record<string, unknown> = { ...(args.data ?? {}) };
   if (fromTable || sql) {
     if (!args.rows_key) return "Error: `rows_key` says which property of data receives the rows.";
-    const read = readSourceRows({ sql, fromTableId: fromTable }, ctx.pendingTables);
+    const schema: Parameters<typeof jsonSchemaToZod>[0] = entry.data_schema;
+    const items = schema.properties?.[args.rows_key]?.items;
+    const columns = items?.type === "object" && items.properties && !items.anyOf && !items.oneOf
+      ? Object.keys(items.properties)
+      : undefined;
+    const read = readSourceRows({ sql, fromTableId: fromTable }, ctx.pendingTables, { maxBytes: MAX_DATA_BYTES, columns });
     if ("error" in read) return read.error;
     data[args.rows_key] = read.rows;
   } else if (args.rows_key) {
@@ -138,11 +148,19 @@ export function runPluginArtifact(args: PluginArtifactArgs, ctx: PluginArtifactC
     plugin: { id: entry.plugin, widget: entry.widget },
     data: accepted,
     ...(config ? { config } : {}),
+    ...(args.add_to_dashboard ? { add_to_dashboard: true } : {}),
   };
   ctx.artifactQueue.push(messageArtifact(artifact));
-  logger.info("show_plugin_artifact emitted", { component: args.component, bytes });
+  logger.info("show_plugin_artifact emitted", {
+    component: args.component,
+    bytes,
+    addToDashboard: artifact.add_to_dashboard === true,
+  });
+  const placed = artifact.add_to_dashboard
+    ? " and placed it on the user's current dashboard as a widget. "
+    : ". The user can add it to a dashboard from its card. ";
   return (
-    `Showed ${entry.name} "${args.name}" in the chat. The user can add it to a dashboard from its card. ` +
+    `Showed ${entry.name} "${args.name}" in the chat${placed}` +
     "Do not repeat the data in your text response."
   );
 }

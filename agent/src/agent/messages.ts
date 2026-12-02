@@ -4,7 +4,9 @@ import { buildSystemPrompt, type PromptOptions } from "./prompt.ts";
 import { renderToolResultForHistory } from "../mcp/results.ts";
 import { agentSkillContent, isAgentSkill } from "../skills/index.ts";
 import { WORKSPACE_BRIDGE_COMMAND_NAMES } from "../protocol/bridge-commands.ts";
+import { extractSkillContent } from "./tools/skills.ts";
 import { isWidgetDataMcpResult } from "./workspace-widget-data.ts";
+import { clipForModel, MAX_INLINE_TEXT_CHARS } from "./clip.ts";
 import {
   conversationNote,
   currentTurnStart,
@@ -22,6 +24,7 @@ function capped(text: string): string {
 
 interface BuildMessagesOptions extends PromptOptions {
   workspaceState?: WorkspaceState | null;
+  loadedSkillSlugs?: ReadonlySet<string>;
 }
 
 function renderBridgeResultForHistory(toolMsg: ToolMessage): string | null {
@@ -33,35 +36,47 @@ function renderBridgeResultForHistory(toolMsg: ToolMessage): string | null {
   return [status, message].filter(Boolean).join(": ");
 }
 
-export function buildMessages(
+export function buildTurnMessages(
   request: QueryRequest,
   options?: BuildMessagesOptions,
-): ModelMessage[] {
+): { messages: ModelMessage[]; firstResultIndex: number } {
   const messages: ModelMessage[] = [
     { role: "system", content: buildSystemPrompt(request, options) },
   ];
 
-  const selectedSkills = (request.selected_skills ?? []).flatMap((s) => {
-    const content = s.contentMarkdown || (isAgentSkill(request, s.slug) ? agentSkillContent(s.slug) : "");
-    return content ? [{ slug: s.slug, content }] : [];
-  });
-  if (selectedSkills.length > 0) {
-    const skillBlocks = selectedSkills
-      .map((s) => `<skill name="${s.slug}">\n${s.content}\n</skill>`)
+  const selectedSkills = new Map<string, string>();
+  for (const skill of request.selected_skills ?? []) {
+    const content = skill.contentMarkdown || (isAgentSkill(request, skill.slug) ? agentSkillContent(skill.slug) : "");
+    if (content) selectedSkills.set(skill.slug, content);
+  }
+  for (const slug of options?.loadedSkillSlugs ?? []) {
+    if (!selectedSkills.has(slug) && isAgentSkill(request, slug)) selectedSkills.set(slug, agentSkillContent(slug));
+  }
+  const history = request.messages;
+  const turnStart = currentTurnStart(history);
+  for (const message of history.slice(turnStart, -1)) {
+    if (message.role !== "tool" || message.function !== "get_skill_content") continue;
+    const { slug, content, loaded } = extractSkillContent(message);
+    if (loaded) selectedSkills.set(slug, content);
+  }
+  if (selectedSkills.size > 0) {
+    const skillBlocks = [...selectedSkills]
+      .map(([slug, content]) => `<skill name="${slug}">\n${content}\n</skill>`)
       .join("\n\n");
     messages.push({
       role: "user",
-      content: `The user has activated the following skills. Follow their instructions:\n\n${skillBlocks}`,
+      content: `The user has activated the following skills. Follow their instructions:\n\n${clipForModel(skillBlocks, MAX_INLINE_TEXT_CHARS)}`,
     });
   }
 
-  const history = request.messages;
   const note = conversationNote(earlierEntries(history));
   if (note) messages.push({ role: "user", content: note });
-  for (let i = currentTurnStart(history); i < history.length; i++) {
+  let firstResultIndex = messages.length;
+  for (let i = turnStart; i < history.length; i++) {
     const msg = history[i];
     if (msg.role === "human") {
       messages.push({ role: "user", content: capped(msg.content as string) });
+      firstResultIndex = messages.length;
     } else if (msg.role === "ai" && typeof msg.content === "string") {
       const content = sanitizeAssistantContent(msg.content);
       if (content) messages.push({ role: "assistant", content: capped(content) });
@@ -89,14 +104,18 @@ export function buildMessages(
       const toolMsg = msg as ToolMessage;
       const rendered = renderBridgeResultForHistory(toolMsg);
       if (rendered) {
-        const args = JSON.stringify(toolMsg.input_arguments ?? {});
+        const args = clipForModel(JSON.stringify(toolMsg.input_arguments ?? {}), 1_000);
         messages.push({
           role: "user",
-          content: `Earlier workspace bridge result from ${toolMsg.function} (${args}): ${rendered}`,
+          content: `Earlier workspace bridge result from ${toolMsg.function} (${args}): ${clipForModel(rendered, 1_000)}`,
         });
       }
     }
   }
 
-  return messages;
+  return { messages, firstResultIndex };
+}
+
+export function buildMessages(request: QueryRequest, options?: BuildMessagesOptions): ModelMessage[] {
+  return buildTurnMessages(request, options).messages;
 }

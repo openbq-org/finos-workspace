@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import { expect } from "expect";
-import { extractFileTierDocs } from "../../../../src/agent/file-docs.ts";
+import { DOCUMENT_FORMATS } from "../../../../src/protocol/document-formats.ts";
+import { widgetDocuments } from "../../../../src/agent/file-docs.ts";
 import { buildDocumentsDecoration } from "../../../../src/agent/documents.ts";
 import type { ToolMessage, Widget } from "../../../../src/protocol/types.ts";
 
@@ -21,7 +22,9 @@ const loaded = (uuids: string[], items: Record<string, unknown>[]): ToolMessage 
   data: items.map((item) => ({ items: [item] })),
 });
 
-describe("extractFileTierDocs", () => {
+const extractFileTierDocs = (message: ToolMessage, widgets: Widget[]) => [...widgetDocuments(message, widgets, new Set(DOCUMENT_FORMATS)).values()];
+
+describe("widgetDocuments", () => {
   it("passes a file on by its link, and fetches nothing", async () => {
     const realFetch = globalThis.fetch;
     let fetched = 0;
@@ -56,7 +59,7 @@ describe("extractFileTierDocs", () => {
       loaded(["w1"], [{ content: Buffer.from("hello").toString("base64"), data_format: { data_type: "txt" } }]),
       [widget("w1", "Note", "txt")],
     );
-    expect(Buffer.from(small[0].bytes!).toString()).toBe("hello");
+    expect(Buffer.from(small[0].content_b64!, "base64").toString()).toBe("hello");
     expect(small[0].url).toBeUndefined();
 
     const huge = await extractFileTierDocs(
@@ -66,9 +69,9 @@ describe("extractFileTierDocs", () => {
     expect(huge).toEqual([]);
   });
 
-  it("leaves out what is not a file widget, and formats the document search does not read", async () => {
+  it("includes documents from dashboard widgets and leaves tabular inputs to SQL", async () => {
     const notFile: Widget = { ...widget("w1", "Table", "pdf"), widget_id: "prices" };
-    expect(await extractFileTierDocs(loaded(["w1"], [{ url: "http://x/a.pdf", data_format: { data_type: "pdf" } }]), [notFile])).toEqual([]);
+    expect(await extractFileTierDocs(loaded(["w1"], [{ url: "http://x/a.pdf", data_format: { data_type: "pdf" } }]), [notFile])).toEqual([{ id: "w1", name: "Table", format: "pdf", url: "http://x/a.pdf" }]);
     expect(await extractFileTierDocs(loaded(["w1"], [{ url: "http://x/a.csv", data_format: { data_type: "csv" } }]), [widget("w1", "T", "csv")])).toEqual([]);
   });
 });
@@ -77,7 +80,7 @@ describe("buildDocumentsDecoration", () => {
   it("ships a link as a link and bytes as base64, each document once", () => {
     const pending = new Map([
       ["a", { id: "a", name: "A", format: "pdf" as const, url: "http://api/files/a.pdf" }],
-      ["b", { id: "b", name: "B", format: "txt" as const, bytes: new TextEncoder().encode("hi") }],
+      ["b", { id: "b", name: "B", format: "txt" as const, content_b64: Buffer.from("hi").toString("base64") }],
     ]);
     const shipped = new Set<string>();
     const delta = buildDocumentsDecoration(pending, shipped)!;

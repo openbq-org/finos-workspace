@@ -163,6 +163,9 @@ describe("CopilotDropzone Component", () => {
           "text/csv": [".csv"],
           "image/png": [".png"],
           "image/jpeg": [".jpg", ".jpeg"],
+          "image/webp": [".webp"],
+          "image/svg+xml": [".svg"],
+          "image/gif": [".gif"],
           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [
             ".xlsx",
           ],

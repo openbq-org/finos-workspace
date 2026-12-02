@@ -82,7 +82,8 @@ describe("prefetchUrls", () => {
     expect(out[0].overview.length).toBeLessThan(4500);
     expect(out[0].overview).toContain("Paragraph 0 says");
     expect(out[0].overview).not.toContain("Paragraph 399 says");
-    expect(out[0].overview).toContain("call fetch_webpage with this address, then inspect_webpage");
+    expect(out[0].overview).toContain("Only the start of the page is shown");
+    expect(out[0].overview).not.toMatch(/fetch_webpage|inspect_webpage/);
   });
 
   it("strips scripts/styles via turndown.remove", async () => {

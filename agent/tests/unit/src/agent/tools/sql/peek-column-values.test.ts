@@ -31,6 +31,14 @@ describe("runPeekColumnValues — guards", () => {
 });
 
 describe("runPeekColumnValues — happy path", () => {
+  it("reports omitted distinct values when one exceeds the preview size", () => {
+    const data = [{ value: "v".repeat(100_000) }];
+    const text = runPeekColumnValues({ column: "value" }, ctx({ data }));
+    expect(text).toContain("0 unique values shown");
+    expect(text).toContain("additional values omitted");
+    expect(text.length).toBeLessThan(500);
+  });
+
   it("returns DISTINCT values for a column", () => {
     const text = runPeekColumnValues({ column: "symbol" }, ctx({ prices }));
     expect(text).toContain('Column "symbol"');

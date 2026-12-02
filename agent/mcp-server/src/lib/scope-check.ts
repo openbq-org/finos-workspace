@@ -53,12 +53,12 @@ export function scopeProblem(
   return verifyScope(secret, key, signature) ? null : "The call's chat scope was not signed by the agent.";
 }
 
-export function requireScope<A extends Scoped, R extends { content: ContentItem[] }>(
-  handler: (args: A) => Promise<R>,
-): (args: A) => Promise<R | { content: ContentItem[] }> {
-  return async (args) => {
+export function requireScope<A extends Scoped, Rest extends unknown[], R extends { content: ContentItem[] }>(
+  handler: (args: A, ...rest: Rest) => Promise<R>,
+): (args: A, ...rest: Rest) => Promise<R | { content: ContentItem[] }> {
+  return async (args, ...rest) => {
     const problem = scopeProblem(args);
-    if (problem === null) return handler(args);
+    if (problem === null) return handler(args, ...rest);
     logger.warn("Refused a tool call: {problem}", { problem });
     return {
       content: [

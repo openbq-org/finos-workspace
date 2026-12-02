@@ -5,13 +5,36 @@ import {
   errorItem,
   type ContentItem,
 } from "../../../lib/typed.ts";
-import { readAndChunkIsolated } from "./ingest.ts";
-import { embedChunks } from "./retrieve.ts";
+import type { ServerContext } from "@modelcontextprotocol/server";
+import { documentExtractionProfile, documentVisionProfile } from "./ingest.ts";
+import { indexPassages } from "./index-passages.ts";
 import { retrieve } from "./retrieve.ts";
-import { assertRoom, chargeIngest, ensureHydrated, hasDocument, listDocuments, upsertDocument } from "./store.ts";
+import { assertRoom, documentProfileMatches, ensureHydrated, indexDocument, listDocuments, removeDocument } from "./store.ts";
 import { getLogger } from "../../../lib/logger.ts";
 import { conversationIdSchema, scopeSigSchema } from "../../../lib/scope-check.ts";
 import { documentBytes, shippedDocumentsSchema, type ShippedDocument } from "./payload.ts";
+
+import { resolveModel } from "../../../../../src/lib/providers.ts";
+import { hasReranker } from "../../../../../src/lib/rerank.ts";
+import { embeddingProblem } from "../../../../../src/lib/text-embeddings.ts";
+import { imageEmbeddingProblem } from "./image-embeddings.ts";
+import { visionModelId } from "./vision.ts";
+
+export function visualSearchAvailable(): boolean {
+  if (!imageEmbeddingProblem()) return true;
+  const vision = visionModelId();
+  if (!vision || !vision.split(":")[1]) return false;
+  try {
+    resolveModel(vision);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function documentSearchAvailable(): boolean {
+  return !embeddingProblem() || visualSearchAvailable() || hasReranker();
+}
 
 const logger = getLogger(["mcp", "documents", "query"]);
 
@@ -19,6 +42,7 @@ const DEFAULT_TOP_K = 5;
 const MAX_TOP_K = 12;
 
 export const queryDocumentsSchema = {
+  ...(visualSearchAvailable() && { "x-agent-image-search": z.literal(true).optional().describe("Image indexing is available.") }),
   query: z
     .string()
     .min(1)
@@ -45,38 +69,31 @@ export const queryDocumentsSchema = {
 };
 
 export const queryDocumentsDescription =
-  "Semantic search over documents ALREADY loaded into this conversation's RAG store, by natural-language question. " +
-  "Returns the most relevant chunks with citations; filter to a named file via `doc_ids`. " +
-  "PRECONDITION: a file widget (tagged [FILE: pdf/docx/txt/md/html]) is NOT in the store until get_widget_data is " +
-  "called on it — that single call loads and ingests the file. If the user asks about a file widget you have not " +
-  "loaded yet, call get_widget_data on it FIRST, then search here. This tool returns nothing for a file that was never loaded.";
+  "Search this chat's files for passages and visual evidence with citations. Use doc_ids for a particular file. " +
+  "Search uploads and previously indexed files directly, including on follow-up questions. " +
+  "For a file widget being read for the first time, load it with get_widget_data first.";
 
 type NewDocPayload = ShippedDocument;
+type ToolContext = { mcpReq: Pick<ServerContext["mcpReq"], "signal" | "_meta" | "notify"> };
 
 async function ingestDocument(
   conversationId: string,
   payload: NewDocPayload,
+  progress: (message: string) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   const startedAt = Date.now();
-  const bytes = await documentBytes(payload);
-  const { chunks, totalChars } = await readAndChunkIsolated({ id: payload.id, format: payload.format, base64: Buffer.from(bytes).toString("base64") });
-  assertRoom(conversationId, payload.id, chunks.length);
-  chargeIngest(conversationId, chunks.length);
-  const embeddings = await embedChunks(chunks);
-  await upsertDocument(conversationId, {
-    id: payload.id,
-    name: payload.name,
-    format: payload.format,
-    chunks,
-    embeddings,
-    ingestedAt: Date.now(),
-  });
-  logger.info("Ingested document", {
+  signal?.throwIfAborted();
+  const bytes = await documentBytes(payload, signal);
+  const { id, name, format } = payload;
+  const doc = await indexDocument(conversationId, { id, name, format }, bytes, documentExtractionProfile(format), checkpoint =>
+    indexPassages({ id, format, base64: Buffer.from(bytes).toString("base64") }, checkpoint, {
+      conversationId, progress, signal, checkCapacity: count => assertRoom(conversationId, id, count),
+    }), signal, documentVisionProfile(format));
+  logger.info("Document indexed for chat", {
     conversationId,
     docId: payload.id,
-    name: payload.name,
-    chunks: chunks.length,
-    chars: totalChars,
+    chunks: doc.chunks.length,
     ms: Date.now() - startedAt,
   });
 }
@@ -84,30 +101,28 @@ async function ingestDocument(
 async function ingestNewDocs(
   conversationId: string,
   payloads: NewDocPayload[],
-): Promise<{ ingested: string[]; errors: string[] }> {
-  const ingested: string[] = [];
-  const errors: string[] = [];
+  progress: (message: string) => void,
+  signal?: AbortSignal,
+): Promise<ContentItem[]> {
+  const errors: ContentItem[] = [];
   for (const p of payloads) {
-    if (hasDocument(conversationId, p.id)) {
-      logger.debug("Skipping already-ingested doc", {
-        conversationId,
-        docId: p.id,
-      });
-      continue;
-    }
+    const previous = listDocuments(conversationId).find((doc) => doc.id === p.id);
     try {
-      await ingestDocument(conversationId, p);
-      ingested.push(p.id);
+      await ingestDocument(conversationId, p, progress, signal);
     } catch (err) {
+      signal?.throwIfAborted();
+      await removeDocument(conversationId, previous);
       const msg = err instanceof Error ? err.message : String(err);
-      logger.warn(`Failed to ingest doc ${p.id}: ${msg}`, {
+      logger.warn("Document indexing failed", {
         conversationId,
         docId: p.id,
       });
-      errors.push(`${p.name}: ${msg}`);
+      errors.push(errorItem({ code: "DOCUMENT_INGEST_FAILED", documentId: p.id,
+        message: `${p.name}: ${msg}. If a refreshed source fails again, report this issue to the user.`,
+      }));
     }
   }
-  return { ingested, errors };
+  return errors;
 }
 
 function formatRetrievedChunks(
@@ -117,7 +132,7 @@ function formatRetrievedChunks(
   const lines: string[] = [];
   for (let i = 0; i < hits.length; i++) {
     const h = hits[i];
-    const pageRef = h.chunk.page != null ? ` p.${h.chunk.page}` : "";
+    const pageRef = h.chunk.page != null ? ` p.${h.chunk.page}` : h.chunk.figure != null ? ` figure ${h.chunk.figure}` : "";
     lines.push(
       `### Hit ${i + 1} — ${h.doc.name}${pageRef} (score=${h.score.toFixed(3)})\n${h.chunk.text}`,
     );
@@ -131,7 +146,7 @@ export async function queryDocumentsHandler(args: {
   top_k?: number;
   "x-agent-conversation-id"?: string;
   "x-agent-documents"?: NewDocPayload[];
-}): Promise<{ content: ContentItem[] }> {
+}, context?: ToolContext): Promise<{ content: ContentItem[] }> {
   const conversationId = args["x-agent-conversation-id"];
   const newDocs = args["x-agent-documents"] ?? [];
   const topK = args.top_k ?? DEFAULT_TOP_K;
@@ -150,44 +165,53 @@ export async function queryDocumentsHandler(args: {
     };
   }
 
+  const signal = context?.mcpReq.signal;
+  signal?.throwIfAborted();
+  const progressToken = context?.mcpReq._meta?.progressToken;
+  let step = 0;
+  const progress = (message: string) => {
+    if (context && progressToken !== undefined && !signal?.aborted) {
+      void context.mcpReq.notify({ method: "notifications/progress", params: { progressToken, progress: ++step, message } })
+        .catch(() => logger.debug("Document progress notification could not be delivered", { conversationId }));
+    }
+  };
+  progress("Opening the document index");
   await ensureHydrated(conversationId);
-
-  let ingestErrors: string[] = [];
-  if (newDocs.length > 0) {
-    const result = await ingestNewDocs(conversationId, newDocs);
-    ingestErrors = result.errors;
-  }
+  const ingestErrors = await ingestNewDocs(conversationId, newDocs, progress, signal);
 
   const loaded = listDocuments(conversationId);
   if (loaded.length === 0) {
-    return {
-      content: [
-        errorItem({
-          code: "NO_DOCUMENTS_LOADED",
-          message:
-            "No documents are loaded for this conversation." +
-            (ingestErrors.length > 0
-              ? ` These could not be read: ${ingestErrors.join("; ")}.`
-              : " The user must upload one before this tool can answer."),
-        }),
-      ],
-    };
+    return { content: ingestErrors.length ? ingestErrors : [errorItem({
+      code: "NO_DOCUMENTS_LOADED",
+      message: "No documents are loaded for this conversation. Load an existing file widget with get_widget_data once and retry, or ask the user to attach a file.",
+    })] };
   }
 
-  const hits = await retrieve(conversationId, args.query, {
-    topK,
-    docIds: args.doc_ids,
-  });
-
+  const requestedIds = new Set(args.doc_ids);
+  const searchable: string[] = [];
   const items: ContentItem[] = [];
-  if (ingestErrors.length > 0) {
-    items.push(
-      textItem(
-        `[${ingestErrors.length} document${ingestErrors.length === 1 ? "" : "s"} could not be ingested]\n` +
-          ingestErrors.map((e) => `- ${e}`).join("\n"),
-      ),
-    );
+  for (const id of requestedIds) {
+    if (!loaded.some(doc => doc.id === id)) {
+      items.push(textItem("A requested file is missing from this chat's index. Load its file widget with get_widget_data once and retry."));
+      break;
+    }
   }
+  for (const doc of loaded) {
+    if (requestedIds.size && !requestedIds.has(doc.id)) continue;
+    if (!documentProfileMatches(doc, documentExtractionProfile(doc.format))) {
+      items.push(textItem(`Reload ${doc.name}: this document was indexed with a different configuration.`));
+      continue;
+    }
+    searchable.push(doc.id);
+    if (doc.warnings?.length) {
+      items.push(textItem(`Extraction coverage for ${doc.name}: ${doc.warnings.join(" ")}`));
+    }
+  }
+  items.push(...ingestErrors);
+  progress("Searching the document index");
+  const hits = searchable.length ? await retrieve(conversationId, args.query, {
+    topK, docIds: searchable, signal, onWarning: warning => items.push(textItem(warning)),
+  }) : [];
   items.push(textItem(formatRetrievedChunks(hits)));
 
   const seen = new Map<string, number>();

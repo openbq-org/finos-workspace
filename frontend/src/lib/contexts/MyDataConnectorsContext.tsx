@@ -26,7 +26,7 @@ import {
   type WidgetMetadataItem,
 } from "~/lib/state/backendConnector";
 import WIDGETS from "~/lib/widgets.json";
-import { getPluginVizTypes } from "~/plugins/registry";
+import { getPluginVizTypes, usePluginRegistryStore } from "~/plugins/registry";
 import type { WidgetType } from "~/utils/zodForms";
 import { getFileWidgetType } from "../constants";
 import { useAppStore } from "../state/app";
@@ -214,12 +214,15 @@ function formatFile(files: StoredFile[]): StoredFileWidget[] {
   return results;
 }
 
-function formatBackendWidgets(source: Source): BackendItem["widgets"] {
+function formatBackendWidgets(
+  source: Source,
+  pluginTypes?: ReadonlySet<string>,
+): BackendItem["widgets"] {
   if (source.id === "root") {
     return Object.values(WIDGETS) as unknown as BackendItem["widgets"];
   }
 
-  return convertAdvancedBackend(source).map((widget) => {
+  return convertAdvancedBackend(source, pluginTypes).map((widget) => {
     return {
       ...widget,
       backendId: source.id,
@@ -237,6 +240,7 @@ export function createAllElements(params: {
   rolePermissionsData?: UserResourcePermissionsT;
   withOthers?: boolean;
   includeOrganizationBackends?: boolean;
+  pluginTypes?: ReadonlySet<string>;
 }): ElementType[] {
   const {
     storedFiles,
@@ -245,6 +249,7 @@ export function createAllElements(params: {
     rolePermissionsData,
     withOthers = true,
     includeOrganizationBackends = false,
+    pluginTypes,
   } = params;
 
   const isListed = (source: Source) =>
@@ -307,7 +312,7 @@ export function createAllElements(params: {
       items: [
         ...apiSources.filter(isListed).map((item) => ({
           ...item,
-          widgets: formatBackendWidgets(item),
+          widgets: formatBackendWidgets(item, pluginTypes),
           selectionId: `backend,${item.uuid ?? item.id}`,
           shared: (item.uuid && sharedBackendIds?.[item.uuid]) || false,
         })),
@@ -393,6 +398,7 @@ export function MyDataConnectorsProvider({ children }: { children: ReactNode }) 
 
   const navigate = useNavigate();
 
+  const vizHandlers = usePluginRegistryStore((s) => s.vizHandlers);
   const allElems = useMemo(
     () =>
       createAllElements({
@@ -400,8 +406,9 @@ export function MyDataConnectorsProvider({ children }: { children: ReactNode }) 
         apiSources,
         widgetMetadata,
         rolePermissionsData,
+        pluginTypes: new Set(Object.keys(vizHandlers)),
       }),
-    [storedFiles, apiSources, widgetMetadata, rolePermissionsData],
+    [storedFiles, apiSources, widgetMetadata, rolePermissionsData, vizHandlers],
   );
 
   const handleAddToDashboard = useCallback(

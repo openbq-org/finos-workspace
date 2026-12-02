@@ -1,7 +1,10 @@
+import type { WidgetDataItem } from "./file-docs.ts";
+import type { UploadedDocument } from "../protocol/types.ts";
 import { getLogger } from "../lib/logger.ts";
 import type { Store } from "../lib/store.ts";
-import type { Widget } from "../protocol/types.ts";
-import type { WidgetItem } from "../widgets/parse.ts";
+import type { Widget, ToolMessage } from "../protocol/types.ts";
+import { applyParamOverrides } from "../widgets/tiers.ts";
+import { extractWidgetItems, type WidgetItem } from "../widgets/parse.ts";
 
 const logger = getLogger(["app", "agent", "row-cache"]);
 
@@ -25,6 +28,10 @@ let store: Store | null = null;
 
 export function keepChatDataIn(next: Store | null): void {
   store = next;
+}
+
+export function chatDataStore(): Store | null {
+  return store;
 }
 
 const tableKey = (conversationId: string, tableName: string) => `rows:${conversationId}:${tableName}`;
@@ -141,7 +148,7 @@ export function rememberRows(
   if (!conversationId || rows.length === 0 || !target) return Promise.resolve();
   if (rows.length > MAX_CACHED_TABLE_ROWS) {
     logger.warn("Not keeping a table of {rows} rows (the most kept is {max})", { rows: rows.length, max: MAX_CACHED_TABLE_ROWS, conversationId });
-    return Promise.resolve();
+    return forgetRows(conversationId, tableName);
   }
   const cached: CachedRows = {
     rows,
@@ -149,26 +156,16 @@ export function rememberRows(
     inputArgs: options.inputArgs ? compactInputArgs(options.inputArgs) : undefined,
   };
   logger.debug("Keeping rows for chat", { conversationId, tableName, rowCount: rows.length });
-  return (async () => {
-    await target.set(tableKey(conversationId, tableName), JSON.stringify(cached), ROWS_TTL_SECONDS);
-    const tables = await target.getRecord(tablesKey(conversationId));
-    await target.putRecord(tablesKey(conversationId), { ...tables, [tableName]: "1" }, ROWS_TTL_SECONDS);
-  })().catch((error) => logger.debug("Could not keep a chat's rows", { conversationId, tableName, message: reason(error) }));
+  return target.setIndexedValue(tablesKey(conversationId), tableName, tableKey(conversationId, tableName), JSON.stringify(cached), ROWS_TTL_SECONDS)
+    .catch((error) => logger.debug("Could not keep a chat's rows", { conversationId, tableName, message: reason(error) }));
 }
 
 export function forgetRows(conversationId: string, tableName: string): Promise<void> {
   const target = store;
   if (!conversationId || !target) return Promise.resolve();
   logger.debug("Forgetting rows for chat", { conversationId, tableName });
-  return (async () => {
-    await target.del(tableKey(conversationId, tableName));
-    const tables = await target.getRecord(tablesKey(conversationId));
-    if (!tables) return;
-    delete tables[tableName];
-    if (Object.keys(tables).length === 0) await target.del(tablesKey(conversationId));
-    else await target.putRecord(tablesKey(conversationId), tables, ROWS_TTL_SECONDS);
-  })().catch(() => {
-  });
+  return target.setIndexedValue(tablesKey(conversationId), tableName, tableKey(conversationId, tableName), null, ROWS_TTL_SECONDS)
+    .catch(() => {});
 }
 
 export async function getKeptWidgetData(scope: string, cacheKey: string): Promise<WidgetItem[] | null> {
@@ -191,4 +188,50 @@ export async function keepWidgetData(scope: string, cacheKey: string, items: Wid
   } catch (error) {
     logger.debug("Could not keep widget data", { scope, message: reason(error) });
   }
+}
+
+export function widgetCacheKey(uuid: string, inputArgs?: Record<string, unknown>): string {
+  const sortedArgs = inputArgs
+    ? Object.keys(inputArgs).sort().reduce<Record<string, unknown>>((acc, k) => {
+        acc[k] = inputArgs[k];
+        return acc;
+      }, {})
+    : {};
+  return JSON.stringify({ uuid, args: sortedArgs });
+}
+
+export function effectiveWidgetInputArgs(
+  widget: Widget,
+  inputArgs?: Record<string, unknown>,
+): Record<string, unknown> {
+  const resolved = inputArgs ? applyParamOverrides(widget, inputArgs) : widget;
+  const args = Object.fromEntries(
+    resolved.params.map((p) => [p.name, p.current_value ?? p.default_value]),
+  );
+  return {
+    ...args,
+    ...(inputArgs ?? {}),
+  };
+}
+
+export async function cacheWidgetItemsFromReboot(
+  toolMsg: ToolMessage,
+  allWidgets: Widget[],
+  scope: string,
+  documents?: ReadonlyMap<WidgetDataItem, UploadedDocument>,
+): Promise<WidgetItem[]> {
+  const items = await extractWidgetItems(toolMsg, allWidgets, documents);
+  const byKey = new Map<string, WidgetItem[]>();
+  for (const item of items) {
+    const inputArgs = item.widget ? effectiveWidgetInputArgs(item.widget, item.inputArgs) : item.inputArgs;
+    const key = widgetCacheKey(item.uuid, inputArgs);
+    const batch = byKey.get(key);
+    if (batch) batch.push(item);
+    else byKey.set(key, [item]);
+  }
+  for (const [key, batch] of byKey) {
+    if (batch.some((item) => item.documentFormat || item.parts?.length)) continue;
+    await keepWidgetData(scope, key, batch);
+  }
+  return items;
 }

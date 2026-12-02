@@ -398,14 +398,17 @@ describe("useWorkspaceBridgeCommandHandler", () => {
       } as never);
     });
 
-    expect(mockGetWidgetData).toHaveBeenCalledWith([
-      {
-        origin: "Workspace",
-        id: "price_history",
-        input_args: { symbol: "AAPL" },
-        widget_uuid: "widget-instance-1",
-      },
-    ]);
+    expect(mockGetWidgetData).toHaveBeenCalledWith(
+      [
+        {
+          origin: "Workspace",
+          id: "price_history",
+          input_args: { symbol: "AAPL" },
+          widget_uuid: "widget-instance-1",
+        },
+      ],
+      undefined,
+    );
     expect(response).toMatchObject({
       ok: true,
       command: "get_widget_data",
@@ -417,27 +420,33 @@ describe("useWorkspaceBridgeCommandHandler", () => {
 
     let response: Awaited<ReturnType<typeof result.current>> | undefined;
     await act(async () => {
-      response = await result.current({
-        command: "get_widget_data",
-        data_sources: [
-          {
-            origin: "Workspace",
-            id: "price_history",
-            input_args: { symbol: "AAPL" },
-            widget_uuid: null,
-          },
-        ],
-      });
+      response = await result.current(
+        {
+          command: "get_widget_data",
+          data_sources: [
+            {
+              origin: "Workspace",
+              id: "price_history",
+              input_args: { symbol: "AAPL" },
+              widget_uuid: null,
+            },
+          ],
+        },
+        "chat-1",
+      );
     });
 
-    expect(mockGetWidgetData).toHaveBeenCalledWith([
-      {
-        origin: "Workspace",
-        id: "price_history",
-        input_args: { symbol: "AAPL" },
-        widget_uuid: null,
-      },
-    ]);
+    expect(mockGetWidgetData).toHaveBeenCalledWith(
+      [
+        {
+          origin: "Workspace",
+          id: "price_history",
+          input_args: { symbol: "AAPL" },
+          widget_uuid: null,
+        },
+      ],
+      "chat-1",
+    );
     expect(response).toMatchObject({
       ok: true,
       command: "get_widget_data",
@@ -1892,20 +1901,26 @@ describe("useWorkspaceBridgeCommandHandler", () => {
   it("executes an agent tool through the existing MCP executor", async () => {
     const { result } = renderHook(() => useWorkspaceBridgeCommandHandler());
 
+    const signal = new AbortController().signal;
     let response: Awaited<ReturnType<typeof result.current>> | undefined;
     await act(async () => {
-      response = await result.current({
-        command: "execute_agent_tool",
-        server_id: "context7",
-        tool_name: "context7_get-library-docs",
-        parameters: { library: "/docs" },
-      });
+      response = await result.current(
+        {
+          command: "execute_agent_tool",
+          server_id: "context7",
+          tool_name: "context7_get-library-docs",
+          parameters: { library: "/docs" },
+        },
+        "chat-1",
+        signal,
+      );
     });
 
     expect(mockExecuteAgentTool).toHaveBeenCalledWith(
       "context7",
       "context7_get-library-docs",
       { library: "/docs" },
+      signal,
     );
     expect(response).toMatchObject({
       ok: true,

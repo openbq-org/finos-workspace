@@ -1,32 +1,20 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
+  Client,
+  type FetchLike,
+  type GetPromptResult,
+  type JSONRPCMessage,
+  type Prompt,
+  type ReadResourceResult,
+  type Resource,
+  type ResourceTemplateType as ResourceTemplate,
+  SdkHttpError,
   SSEClientTransport,
   type SSEClientTransportOptions,
   SseError,
-} from "@modelcontextprotocol/sdk/client/sse.js";
-import {
   StreamableHTTPClientTransport,
-  StreamableHTTPError,
-} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type {
-  FetchLike,
-  Transport,
-} from "@modelcontextprotocol/sdk/shared/transport.js";
-import {
-  CallToolResultSchema,
-  type GetPromptResult,
-  GetPromptResultSchema,
-  type JSONRPCMessage,
-  ListPromptsResultSchema,
-  ListResourcesResultSchema,
-  ListToolsResultSchema,
-  type Prompt,
-  type ReadResourceResult,
-  ReadResourceResultSchema,
-  type Resource,
-  type ResourceTemplate,
   type Tool,
-} from "@modelcontextprotocol/sdk/types.js";
+  type Transport,
+} from "@modelcontextprotocol/client";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useStateReducer } from "~/hooks/useStateReducer";
 import { mcpServersSaved, useMcpToolsStore } from "~/lib/state/mcpTools";
@@ -77,7 +65,11 @@ export type UseMcpResult = {
   state: McpConnectionState;
   error?: string;
   log: McpLogEntry[];
-  callTool: (name: string, args?: Record<string, unknown>) => Promise<unknown>;
+  callTool: (
+    name: string,
+    args?: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => Promise<unknown>;
   listResources: () => Promise<void>;
   readResource: (uri: string) => Promise<ReadResourceResult>;
   listPrompts: () => Promise<void>;
@@ -127,8 +119,8 @@ function isAuthError(error: unknown, errorMessage?: string): boolean {
 
   return (
     error instanceof McpAuthRequiredError ||
-    ((error instanceof StreamableHTTPError || error instanceof SseError) &&
-      error.code === 401) ||
+    (error instanceof SdkHttpError && error.status === 401) ||
+    (error instanceof SseError && error.code === 401) ||
     errorMessage.includes("Unauthorized") ||
     errorMessage.includes("401")
   );
@@ -392,7 +384,7 @@ export function useMcp(options: UseMcpOptionsT): UseMcpResult {
       transportInstance.onerror = (err: Error) => {
         addLog("warn", `Transport error event (${transportType.toUpperCase()}):`, err);
         if (isAuthError(err)) return;
-        if (!(err instanceof StreamableHTTPError && err.code === 504))
+        if (!(err instanceof SdkHttpError && err.status === 504))
           failConnection(
             `Transport error (${transportType.toUpperCase()}): ${err.message}`,
             err,
@@ -443,27 +435,23 @@ export function useMcp(options: UseMcpOptionsT): UseMcpResult {
           resourceTemplates?: ResourceTemplate[];
         } = { resources: [], resourceTemplates: [] };
         try {
-          resourcesResponse = (await client.request(
-            { method: "resources/list" },
-            ListResourcesResultSchema,
-          )) as { resources: Resource[]; resourceTemplates?: ResourceTemplate[] };
+          resourcesResponse = (await client.request({ method: "resources/list" })) as {
+            resources: Resource[];
+            resourceTemplates?: ResourceTemplate[];
+          };
         } catch (err) {
           if (isAuthError(err)) throw err;
           addLog("debug", "Server does not support resources/list method", err);
         }
 
         dispatch({ state: "loading" });
-        const toolsResponse = await client.request(
-          { method: "tools/list" },
-          ListToolsResultSchema,
-        );
+        const toolsResponse = await client.request({ method: "tools/list" });
 
         let promptsResponse: { prompts: Prompt[] } = { prompts: [] };
         try {
-          promptsResponse = (await client.request(
-            { method: "prompts/list" },
-            ListPromptsResultSchema,
-          )) as { prompts: Prompt[] };
+          promptsResponse = (await client.request({ method: "prompts/list" })) as {
+            prompts: Prompt[];
+          };
         } catch (err) {
           if (isAuthError(err)) throw err;
           addLog("debug", "Server does not support prompts/list method", err);
@@ -586,7 +574,7 @@ export function useMcp(options: UseMcpOptionsT): UseMcpResult {
   ]);
 
   const callTool = useCallback(
-    async (name: string, args?: Record<string, unknown>) => {
+    async (name: string, args?: Record<string, unknown>, signal?: AbortSignal) => {
       const state = data.state;
       if (stateRef.current !== "ready" || !clientRef.current) {
         throw new Error(
@@ -597,8 +585,15 @@ export function useMcp(options: UseMcpOptionsT): UseMcpResult {
       try {
         const result = await clientRef.current.request(
           { method: "tools/call", params: { name, arguments: args } },
-          CallToolResultSchema,
-          { timeout: TOOL_CALL_TIMEOUT },
+          {
+            timeout: TOOL_CALL_TIMEOUT,
+            signal,
+            ...(name === "query_documents" && {
+              resetTimeoutOnProgress: true,
+              onprogress: ({ progress, message }) =>
+                addLog("info", message ?? "Searching document", progress),
+            }),
+          },
         );
         addLog("info", `Tool "${name}" call successful:`, result);
         return result;
@@ -646,10 +641,9 @@ export function useMcp(options: UseMcpOptionsT): UseMcpResult {
     }
     addLog("info", "Listing resources...");
     try {
-      const resourcesResponse = await clientRef.current.request(
-        { method: "resources/list" },
-        ListResourcesResultSchema,
-      );
+      const resourcesResponse = await clientRef.current.request({
+        method: "resources/list",
+      });
       if (isMountedRef.current) {
         dispatch({
           resources: resourcesResponse.resources,
@@ -682,10 +676,10 @@ export function useMcp(options: UseMcpOptionsT): UseMcpResult {
       }
       addLog("info", `Reading resource: ${uri}`);
       try {
-        const result = await clientRef.current.request(
-          { method: "resources/read", params: { uri } },
-          ReadResourceResultSchema,
-        );
+        const result = await clientRef.current.request({
+          method: "resources/read",
+          params: { uri },
+        });
         addLog("info", `Resource "${uri}" read successfully`);
         return result;
       } catch (err) {
@@ -709,10 +703,9 @@ export function useMcp(options: UseMcpOptionsT): UseMcpResult {
     }
     addLog("info", "Listing prompts...");
     try {
-      const promptsResponse = await clientRef.current.request(
-        { method: "prompts/list" },
-        ListPromptsResultSchema,
-      );
+      const promptsResponse = await clientRef.current.request({
+        method: "prompts/list",
+      });
       if (isMountedRef.current) {
         dispatch({ prompts: promptsResponse.prompts });
         addLog("info", `Listed ${promptsResponse.prompts.length} prompts.`);
@@ -737,10 +730,10 @@ export function useMcp(options: UseMcpOptionsT): UseMcpResult {
       }
       addLog("info", `Getting prompt: ${name}`, args);
       try {
-        const result = await clientRef.current.request(
-          { method: "prompts/get", params: { name, arguments: args } },
-          GetPromptResultSchema,
-        );
+        const result = await clientRef.current.request({
+          method: "prompts/get",
+          params: { name, arguments: args },
+        });
         addLog("info", `Prompt "${name}" retrieved successfully`);
         return result;
       } catch (err) {
