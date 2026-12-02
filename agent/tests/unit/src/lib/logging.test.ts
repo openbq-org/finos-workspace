@@ -41,11 +41,11 @@ describe("redactingSink", () => {
       timestamp: 1,
       rawMessage: "Fetching {url}",
       message: ["Fetching ", "http://api:8000/f.pdf?Signature=abc123", ""],
-      properties: { error: Object.assign(new Error("boom"), { requestBodyValues: { messages: ["private"] } }) },
+      properties: { error: Object.assign(new Error("boom"), { requestBodyValues: { messages: ["the user's question 7c1e"] } }) },
     });
     expect(written).toHaveLength(1);
     expect(written[0].message[1]).toBe("http://api:8000/f.pdf?Signature=[redacted]");
-    expect(JSON.stringify(written[0].properties)).not.toContain("private");
+    expect(JSON.stringify(written[0].properties)).not.toContain("the user's question 7c1e");
     expect((written[0].properties.error as { message: string }).message).toBe("boom");
   });
 });

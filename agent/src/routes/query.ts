@@ -179,6 +179,16 @@ export const QueryRequestSchema = z.object({
           .optional()
           .describe("The schema of each argument, by name."),
         required: z.array(z.string().max(200)).max(200).optional().describe("The names of the arguments that a call must have."),
+        $defs: z
+          .record(z.string(), z.record(z.string(), z.unknown()))
+          .refine((d) => Object.keys(d).length <= 200, "Too many definitions")
+          .optional()
+          .describe("Schemas that the arguments refer to with $ref, by name."),
+        definitions: z
+          .record(z.string(), z.record(z.string(), z.unknown()))
+          .refine((d) => Object.keys(d).length <= 200, "Too many definitions")
+          .optional()
+          .describe("Schemas that the arguments refer to with $ref, by name, in the older draft's keyword."),
       }).optional().describe("The JSON Schema of the tool's arguments."),
     }))
     .max(LIMITS.tools)

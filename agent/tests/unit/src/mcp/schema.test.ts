@@ -303,6 +303,97 @@ describe("buildToolInputSchema — nullable", () => {
   });
 });
 
+describe("buildToolInputSchema — $ref", () => {
+  it("resolves a $ref to $defs or definitions of the input schema", () => {
+    const s = buildToolInputSchema({
+      $defs: { Point: { type: "object", required: ["x"], properties: { x: { type: "number" } } } },
+      definitions: { Name: { type: "string", enum: ["a", "b"] } },
+      properties: { point: { $ref: "#/$defs/Point" }, name: { $ref: "#/definitions/Name" } },
+      required: ["point", "name"],
+    });
+    expect(s.parse({ point: { x: 1 }, name: "a" })).toEqual({ point: { x: 1 }, name: "a" });
+    expect(() => s.parse({ point: { x: "1" }, name: "a" })).toThrow();
+    expect(() => s.parse({ point: { x: 1 }, name: "c" })).toThrow();
+  });
+
+  it("shows the model the type behind a $ref", () => {
+    const inputSchema = {
+      $defs: { Args: { type: "object", additionalProperties: true } },
+      properties: { ui_args: { $ref: "#/$defs/Args" } },
+    };
+    const shown = asSchema(mcpTool("Update a widget with refs", inputSchema).inputSchema).jsonSchema as {
+      properties: Record<string, { type?: unknown }>;
+    };
+    expect(shown.properties.ui_args.type).toBe("object");
+    expect(() => buildToolInputSchema(inputSchema).parse({ ui_args: "{}" })).toThrow();
+  });
+
+  it("keeps the description at the $ref and decodes escaped pointer parts", () => {
+    const s = buildToolInputSchema({
+      $defs: { "a/b~c": { type: "string", description: "inner" } },
+      properties: { v: { $ref: "#/$defs/a~1b~0c", description: "outer" } },
+      required: ["v"],
+    });
+    expect(s.shape.v.description).toBe("outer");
+    expect(s.parse({ v: "x" })).toEqual({ v: "x" });
+    expect(() => s.parse({ v: 1 })).toThrow();
+  });
+
+  it("checks a recursive $ref at every depth", () => {
+    const s = buildToolInputSchema({
+      $defs: {
+        Node: {
+          type: "object",
+          required: ["name"],
+          properties: { name: { type: "string" }, children: { type: "array", items: { $ref: "#/$defs/Node" } } },
+        },
+      },
+      properties: { tree: { $ref: "#/$defs/Node" } },
+      required: ["tree"],
+    });
+    const deep = { tree: { name: "a", children: [{ name: "b", children: [{ name: "c", children: [{ name: "d" }] }] }] } };
+    expect(s.parse(deep)).toEqual(deep);
+    expect(() => s.parse({ tree: { name: "a", children: [{ name: "b", children: [{ name: "c", children: [{ name: 4 }] }] }] } })).toThrow();
+    expect(() => s.parse({ tree: { name: "a", children: [{ children: [] }] } })).toThrow();
+  });
+
+  it("resolves refs that refer to other refs, and refs that refer to each other", () => {
+    const s = buildToolInputSchema({
+      $defs: {
+        Order: { type: "object", required: ["lines"], properties: { lines: { type: "array", items: { $ref: "#/$defs/Line" } } } },
+        Line: { type: "object", required: ["qty"], properties: { qty: { $ref: "#/$defs/Qty" } } },
+        Qty: { type: "integer" },
+        Folder: { type: "object", properties: { files: { type: "array", items: { $ref: "#/$defs/File" } } } },
+        File: { type: "object", required: ["name"], properties: { name: { type: "string" }, parent: { $ref: "#/$defs/Folder" } } },
+      },
+      properties: { order: { $ref: "#/$defs/Order" }, folder: { $ref: "#/$defs/Folder" } },
+    });
+    expect(s.parse({ order: { lines: [{ qty: 2 }] } })).toEqual({ order: { lines: [{ qty: 2 }] } });
+    expect(() => s.parse({ order: { lines: [{ qty: "2" }] } })).toThrow();
+    const folder = { files: [{ name: "a", parent: { files: [{ name: "b" }] } }] };
+    expect(s.parse({ folder })).toEqual({ folder });
+    expect(() => s.parse({ folder: { files: [{ name: "a", parent: { files: [{ name: 1 }] } }] } })).toThrow();
+  });
+
+  it("shows the model a recursive $ref as a recursive schema", () => {
+    const inputSchema = {
+      $defs: { Node: { type: "object", properties: { name: { type: "string" }, child: { $ref: "#/$defs/Node" } } } },
+      properties: { tree: { $ref: "#/$defs/Node" } },
+    };
+    const shown = JSON.stringify(asSchema(mcpTool("Draw a tree", inputSchema).inputSchema).jsonSchema);
+    expect(shown).toContain('"$ref"');
+    expect(shown).toContain('"name":{"type":"string"}');
+  });
+
+  it("leaves a $ref without a target, a remote $ref and a definition that is only a $ref to itself as any value", () => {
+    const s = buildToolInputSchema({
+      $defs: { Loop: { $ref: "#/$defs/Loop" } },
+      properties: { other: { $ref: "#/$defs/Missing" }, remote: { $ref: "https://example.com/s.json" }, loop: { $ref: "#/$defs/Loop" } },
+    });
+    expect(s.parse({ other: 5, remote: "x", loop: [1] })).toEqual({ other: 5, remote: "x", loop: [1] });
+  });
+});
+
 describe("buildToolInputSchema — unknown / fallback", () => {
   it("missing type falls back to z.unknown()", () => {
     const s = buildToolInputSchema({

@@ -115,6 +115,20 @@ describe("POST /v1/query — validation", () => {
     });
     expect(res.status).toBe(400);
   });
+
+  it("keeps the definitions that a tool's arguments refer to with $ref", async () => {
+    const { QueryRequestSchema } = await import("../../../src/routes/query.ts");
+    const input_schema = {
+      properties: { ui_args: { anyOf: [{ $ref: "#/$defs/UiArgs" }, { type: "null" }] }, point: { $ref: "#/definitions/Point" } },
+      $defs: { UiArgs: { type: "object", additionalProperties: true } },
+      definitions: { Point: { type: "object", properties: { x: { type: "number" } } } },
+    };
+    const parsed = QueryRequestSchema.parse({
+      messages: [{ role: "human", content: "hello" }],
+      tools: [{ name: "Workspace_update_widget", server_id: "workspace", url: "http://api/mcp", input_schema }],
+    });
+    expect(parsed.tools?.[0].input_schema).toEqual(input_schema);
+  });
 });
 
 describe("POST /v1/query — memory held by requests", () => {

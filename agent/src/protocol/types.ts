@@ -75,6 +75,8 @@ export interface AgentTool {
   input_schema?: {
     properties?: Record<string, Record<string, unknown>>;
     required?: string[];
+    $defs?: Record<string, Record<string, unknown>>;
+    definitions?: Record<string, Record<string, unknown>>;
   };
 }
 

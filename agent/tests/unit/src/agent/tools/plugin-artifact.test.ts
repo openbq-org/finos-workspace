@@ -134,6 +134,48 @@ describe("runPluginArtifact", () => {
     expect(context.artifactQueue).toHaveLength(0);
   });
 
+  it("checks data against the definitions its schema refers to", () => {
+    const charts: PluginArtifactEntry = {
+      plugin: "chart-kit",
+      widget: "charts",
+      name: "Charts",
+      description: "A chart of the rows",
+      data_schema: {
+        type: "object",
+        $defs: {
+          list: { type: "array", items: { type: "string" } },
+          slots: { type: "object", additionalProperties: false, properties: { Size: { type: "string" }, Color: { type: "string" } } },
+        },
+        properties: {
+          rows: { type: "array", items: { type: "object" } },
+          view: {
+            type: "object",
+            oneOf: [
+              { type: "object", properties: { plugin: { type: "string", enum: ["Grid"] }, columns: { $ref: "#/$defs/list" } } },
+              { type: "object", required: ["columns"], properties: { plugin: { type: "string", enum: ["Treemap"] }, columns: { $ref: "#/$defs/slots" } } },
+            ],
+          },
+        },
+      },
+    };
+    const context = { catalog: [charts], pendingTables: new Map(), artifactQueue: [] as SSEEvent[] };
+    const rows = [{ sector: "Technology", notional: 1 }];
+
+    const refused = runPluginArtifact(
+      { component: "chart-kit/charts", name: "S", data: { rows, view: { plugin: "Treemap", columns: ["notional"] } } },
+      context,
+    );
+    expect(refused).toContain("does not match the schema");
+    expect(context.artifactQueue).toHaveLength(0);
+
+    const out = runPluginArtifact(
+      { component: "chart-kit/charts", name: "S", data: { rows, view: { plugin: "Treemap", columns: { Size: "notional" } } } },
+      context,
+    );
+    expect(out).toContain("Showed Charts");
+    expect(shown(context)[0].data).toEqual({ rows, view: { plugin: "Treemap", columns: { Size: "notional" } } });
+  });
+
   it("refuses data that is too large", () => {
     const context = ctx();
     const rows = Array.from({ length: 6_000 }, (_, i) => ({ x: `label-${i}`.padEnd(60, "x"), y: i }));
