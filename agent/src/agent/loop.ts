@@ -324,6 +324,7 @@ interface AgentRunOptions {
   webSearch?: "off" | "failed";
   promptSuggestionsEnabled?: boolean;
   suggestionsVia?: "inline" | "tool";
+  workspaceToolsOff?: boolean;
 }
 
 function hasReadableDocumentWidget(request: QueryRequest, formats: ReadonlySet<string>): boolean {
@@ -420,6 +421,7 @@ export async function* runAgentLoop(options: AgentRunOptions): AsyncGenerator<SS
     scopeSecret = null,
     disabledCapabilities = [],
     webSearch,
+    workspaceToolsOff = false,
   } = options;
   const tieredWidgets: TieredWidget[] =
     options.tieredWidgets ?? allWidgets.map((w) => ({ widget: w, tier: "extra" as const }));
@@ -431,6 +433,7 @@ export async function* runAgentLoop(options: AgentRunOptions): AsyncGenerator<SS
   const agentTools = (request.tools ?? []) as AgentTool[];
   const mcpToolsResult: McpToolsResult | null =
     agentTools.length > 0 ? makeMcpTools(agentTools, options.agentTools?.mcp.url) : null;
+  const workspaceSurface = workspaceToolsOff || (mcpToolsResult?.workspaceToolsOffered ?? false);
   const documentTools = mcpToolsResult?.entries.filter((entry) =>
     entry.toolName === "query_documents" || entry.toolName.endsWith("_query_documents"),
   ) ?? [];
@@ -919,7 +922,7 @@ export async function* runAgentLoop(options: AgentRunOptions): AsyncGenerator<SS
           yield executeAgentTool(entry.serverId, entry.toolName, params, await buildContinuationExtraState());
           return true;
         }
-        if (!mcpToolsResult?.workspaceToolsOffered && SSE_BRIDGE_COMMANDS.has(call.tool_name)) {
+        if (!workspaceSurface && SSE_BRIDGE_COMMANDS.has(call.tool_name)) {
           const spec = WORKSPACE_BRIDGE_COMMANDS.find((command) => command.name === call.tool_name);
           const parsed = spec?.inputSchema.safeParse(call.input_arguments);
           if (!parsed?.success) continue;
@@ -972,8 +975,7 @@ export async function* runAgentLoop(options: AgentRunOptions): AsyncGenerator<SS
       yield* drainQueueToDeferred();
 
       const workspaceToolSet =
-        !suppressWidgetDiscoveryToolsForEmptyWidgetRetry &&
-        !mcpToolsResult?.workspaceToolsOffered
+        !suppressWidgetDiscoveryToolsForEmptyWidgetRetry && !workspaceSurface
           ? makeWorkspaceTools(SSE_BRIDGE_COMMANDS)
           : null;
       const sqlToolSet = makeSqlTools({

@@ -1,15 +1,15 @@
 ---
 name: drive-workspace-via-companion
-description: 'Drives a running FINOS Workspace from an external AI tool (Claude Desktop, Claude Code, Cursor, Codex, any MCP streamable-HTTP client) through the MCP Companion: turning the Companion entry on in the stack, connecting the browser tab, minting the ws_mcp_ personal access token, wiring the Authorization and Origin headers, and the eighteen workspace tools with their calling conventions (snake_case payloads, snapshot-first discovery, widget schemas and param options, add_generative_widget for notes and HTML, update_widget_layout on the 40-column grid, manage_navigation_bar for tabs, dashboard targeting through current_dashboard_uuid). Use for requests such as "connect Claude Desktop to FINOS Workspace", "set up the MCP Companion", "create a ws_mcp token", "build a dashboard from Claude Code", "add a widget from an outside AI tool", "why does the Companion say no browser is connected", "revoke a Companion token", "drive the workspace from an AI tool outside the tab". For widget plugin iteration, defer to `.agents/skills/develop-plugins/SKILL.md`.'
+description: 'Drives a running FINOS Workspace from an external AI tool (Claude Desktop, Claude Code, Cursor, Codex, any MCP streamable-HTTP client) through the MCP Companion: turning the Companion entry on in the stack, connecting the browser tab, minting the ws_mcp_ personal access token, wiring the Authorization and Origin headers, and the twenty-eight workspace tools with their calling conventions (snake_case payloads, snapshot-first discovery, widget schemas and param options, add_generative_widget for notes and HTML, update_widget_layout on the 40-column grid, manage_navigation_bar for tabs, dashboard targeting through current_dashboard_uuid, the library tools for MCP servers, skills and prompts, and the Admin/Developer/User role rules). Use for requests such as "connect Claude Desktop to FINOS Workspace", "set up the MCP Companion", "create a ws_mcp token", "build a dashboard from Claude Code", "add a widget from an outside AI tool", "why does the Companion say no browser is connected", "revoke a Companion token", "register an MCP server from Claude Code", "push a skill or a prompt to FINOS Workspace", "drive the workspace from an AI tool outside the tab". For widget plugin iteration, defer to `.agents/skills/develop-plugins/SKILL.md`.'
 ---
 
 # Drive FINOS Workspace through the MCP Companion
 
-Operate FINOS Workspace through the MCP Companion, not through browser automation, computer-use, screenshots or a screen-reader loop. The Companion exposes the signed-in browser tab as an MCP server so an AI tool outside FINOS Workspace (Claude Desktop, Claude Code, Cursor, Codex, any streamable-HTTP MCP client) reads and changes the user's dashboards through typed tool calls. Reaching for a browser driver to click the sidebar, drag a widget or read an element is the wrong path: eighteen tools cover snapshot, widget library, create, read, update, delete, layout, navigation, backends, apps and agent handoff, each with a schema and a deterministic result. Use them.
+Operate FINOS Workspace through the MCP Companion, not through browser automation, computer-use, screenshots or a screen-reader loop. The Companion exposes the signed-in browser tab as an MCP server so an AI tool outside FINOS Workspace (Claude Desktop, Claude Code, Cursor, Codex, any streamable-HTTP MCP client) reads and changes the user's dashboards through typed tool calls. Reaching for a browser driver to click the sidebar, drag a widget or read an element is the wrong path: twenty-eight tools cover snapshot, widget library, create, read, update, delete, layout, navigation, backends, apps, and the user's library of MCP servers, MCP tools, skills and prompts, each with a schema and a deterministic result. Use them.
 
 The server at `/mcp` on the FINOS Workspace API forwards each tool call to the connected tab, which runs it with the user's session. No tab connected, no call succeeds. The Agent inside the tab uses the same tools over a shorter in-session path (`copilotFunctionCall`, see `agent/CLAUDE.md`); a skill telling the in-tab Agent to use the Companion is wrong — this skill is for an external AI tool, including a coding agent that is helping the user build or test against a running stack.
 
-Two implementations live in this repository: the production Python server (`backend-api/backend/workspace_mcp/`) that every deployment uses, and the TypeScript twin in the agent sidecar (`agent/mcp-server/src/bridge/`) that the dev stack can expose for parity tests. Both register the same eighteen tools; only the host origin differs.
+Two implementations live in this repository: the production Python server (`backend-api/backend/workspace_mcp/`) that every deployment uses, and the TypeScript twin in the agent sidecar (`agent/mcp-server/src/bridge/`) that the dev stack can expose for parity tests. Both register the same twenty-eight tools; only the host origin differs. The production server also applies the user's account type and the role allowlist (section 7); the TypeScript twin relies on the tab's own check.
 
 ## 1. Turn the Companion entry on
 
@@ -18,7 +18,7 @@ Two implementations live in this repository: the production Python server (`back
 | `docker-compose.yml` (project `workspace`) | `UI_SHOW_COMPANION_MCP_MODE=${UI_SHOW_COMPANION_MCP_MODE:-true}` on the `web` service | on |
 | `local/compose.yaml` (project `workspace-local`) | `VITE_UI_SHOW_COMPANION_MCP_MODE: "true"` on `frontend` | on |
 | A deployment (`MODE=production`) | `UI_SHOW_COMPANION_MCP_MODE=true` on the web container, then restart | off |
-| Agent-side MCP server (`agent-mcp`) | `COMPANION_TOOLS_ENABLED=true` in `agent/.env`, defaults to `false`; registers the eighteen tools, the prompts and the app-builder resources at `/mcp`, and serves its own bridge at `/bridge/session/start`, `/bridge/ws` and `/bridge/health` | off |
+| Agent-side MCP server (`agent-mcp`) | `COMPANION_TOOLS_ENABLED=true` in `agent/.env`, defaults to `false`; registers the twenty-eight tools, the prompts and the app-builder resources at `/mcp`, and serves its own bridge at `/bridge/session/start`, `/bridge/ws` and `/bridge/health` | off |
 
 - A deployment with the production backend serves `/mcp` from the API; the agent-side `agent-mcp` is only needed for the TypeScript twin, parity tests, or a local stack that runs the sidecar instead of the Python server.
 - Confirm the entry: on the main menu of the sidebar, `MCP Companion` is listed.
@@ -77,7 +77,7 @@ Configurations:
 
 On connect, the server ships `SERVER_INSTRUCTIONS` from `agent/mcp-server/src/bridge/instructions.ts` to the client (workflow, widget shape, layout grid, dashboard targeting). Treat that as authoritative; this skill mirrors the rules for an agent that reads a repository SKILL.md before it connects.
 
-## 5. The eighteen tools
+## 5. The twenty-eight tools
 
 All names are snake_case; so are the JSON payloads. The exact arg lists live in `agent/mcp-server/src/tools/workspace/<name>.ts` and the Python implementations in `backend-api/backend/workspace_mcp/`.
 
@@ -99,8 +99,18 @@ All names are snake_case; so are the JSON payloads. The exact arg lists live in 
 | `navigate_workspace` | Move the browser to a dashboard or a tab. Use the slug the previous tool call returned (for `Quarterly Review`, `quarterly-review`). |
 | `manage_apps` | `operation`: `list`, `read`, `instantiate` (opens a new dashboard from the app). The Companion does not save, change or delete apps; the user does that in the web app. |
 | `manage_backends` | `operation`: `list`, `add`, `update`, `refresh`, `remove`. |
-| `assign_tasks_to_agents` | Hand tasks to the agents the user configured. |
-| `get_skill_content` | Read a skill by slug the snapshot or catalog returned. |
+| `get_skill_content` | Read a skill by slug that `list_skills` or the snapshot returned: the user's own skills, widget-plugin skills and the built-in agent's skills. |
+| `list_skills` | The skills the user can use, each with `source`: `user`, `plugin` or `agent`. |
+| `save_skill` | Add or edit one of the user's own skills by `slug`, with `description` and `content`. Plugin and agent skills are read-only. Admin or Developer only. |
+| `delete_skills` | Remove the user's own skills by slug. Admin or Developer only. |
+| `list_prompts` | The user's saved prompts, with `id`. |
+| `save_prompt` | Add a prompt, or edit one by `prompt_id`. Admin or Developer only. |
+| `delete_prompts` | Remove saved prompts by `prompt_id`. Admin or Developer only. |
+| `list_mcp_servers` | The user's MCP servers, with `id`, status, tool count, header names and `origin` (`user`, `backend` or `default`). Header values are never returned. |
+| `save_mcp_server` | Add an MCP server with `name` and `url` (for example a backend's `/mcp` address), or edit one by `server_id`. `headers` are `{key, value}` objects; a `null` value removes a header and omitted headers are kept. Servers that a data backend declares are read-only, and the deployment's default servers can only be switched on or off with `enabled`. Admin or Developer only. |
+| `remove_mcp_servers` | Remove the user's MCP servers by id. Servers that a data backend declares and the deployment's default servers are refused. Admin or Developer only. |
+| `search_mcp_tools` | Find tools of the user's connected MCP servers by keyword. Returns `server_id` and `tool_name`. |
+| `call_mcp_tool` | Call a tool that `search_mcp_tools` returned, with `server_id`, `tool_name` and its `parameters`. The admin's tool allowlist applies. |
 
 ## 6. Workflow
 
@@ -113,6 +123,7 @@ All names are snake_case; so are the JSON payloads. The exact arg lists live in 
 7. Place and size: `update_widget_layout` with `x`, `y`, `w`, `h` and `tab_id`. Read current placement with `manage_dashboard operation="read"` or from `get_workspace_snapshot.dashboard_composition`, not from `read_widget`.
 8. Read, update and delete: prefer `widget_uuid` over `widget_id`. Never use a widget title or a generic type such as `rich_note` as a layout identifier.
 9. Target another dashboard: pass `dashboard_id` explicitly. Omitting it targets the current route.
+10. Library: list before you save or remove (`list_mcp_servers`, `list_skills`, `list_prompts`), and take ids and slugs from those results. To register a backend's MCP endpoint, `save_mcp_server` with `name` and `url`, then `list_mcp_servers` to confirm it connected, then `search_mcp_tools` and `call_mcp_tool`.
 
 ## 7. What the Companion cannot do
 
@@ -120,6 +131,8 @@ All names are snake_case; so are the JSON payloads. The exact arg lists live in 
 - Save, change or delete an app. The user runs **Save App from Dashboard** in the sidebar; `docs/features/apps/save-a-dashboard-as-an-app.mdx` describes it.
 - Act without a connected tab. Every call fails with the message that `constants.noBrowserMessage` holds (visible in `docs/features/mcp-companion/security-and-troubleshooting.md`).
 - Exceed the user's own permissions. The token identifies the user; it never grants more.
+- Change backends or the library for a `User` account. `manage_backends`, `save_mcp_server`, `remove_mcp_servers`, `save_skill`, `delete_skills`, `save_prompt` and `delete_prompts` need an Admin or Developer account; a `User` does not see them in the tool list, and a call returns error code `unauthorized`. A `User` adds skills and prompts in the AI Library instead.
+- Use a tool that the admin's role allowlist does not grant. The Companion and the Agent inside the tab check the same grants on the server `workspace://tools` (admin panel → Roles → Agent access).
 
 ## 8. If a call fails
 
@@ -128,6 +141,7 @@ All names are snake_case; so are the JSON payloads. The exact arg lists live in 
 | `403` `Requests must come from an allowed origin` | `Origin` header missing or not an allowed web-app origin | Set `Origin` to the exact web-app origin from the dialog. |
 | `401` with `invalid_token` | `Authorization` header missing, token wrong or revoked | Clear tokens on the AI tool and connect again with a fresh `ws_mcp_` value. |
 | Tool result says `constants.noBrowserMessage` ("No FINOS Workspace tab is connected") | No tab is connected or the bridge dropped | Open FINOS Workspace, turn the Companion switch on, confirm the icon is green. |
+| Tool result error code `unauthorized` | The account type or the role allowlist does not allow the tool | Use an Admin or Developer account, or ask an admin to grant the tool on `workspace://tools`. |
 | Tool result error code `timeout`, `retryable: true` | Tab did not answer in `constants.commandTimeoutSeconds` | Retry the same call. The API deduplicates by the client's request id. |
 | 500 or hang on the agent-side sidecar | `COMPANION_TOOLS_ENABLED=false` on `agent-mcp` | Set it to `true` in `agent/.env` and recreate the service. |
 
@@ -161,7 +175,8 @@ With the root stack up (or `local/`), the user signed in and the switch on:
 - Quick start: `docs/quick-start/connect-your-ai-tool.mdx`, `docs/quick-start/build-an-app-with-the-mcp-companion.md`
 - MCP server reference: `docs/reference/mcp/workspace-mcp.mdx` (production Python), `docs/reference/mcp/agent-mcp.mdx` (TypeScript sidecar, with `COMPANION_TOOLS_ENABLED`)
 - Bridge protocol: `docs/reference/protocols/workspace-bridge.mdx`
-- Tool implementations: `agent/mcp-server/src/tools/workspace/*.ts` (eighteen files), `backend-api/backend/workspace_mcp/`
+- Tool implementations: `agent/mcp-server/src/tools/workspace/*.ts` (twenty-eight files), `backend-api/backend/workspace_mcp/`
+- Access rules: `backend-api/backend/workspace_mcp/server/access.py` (`TOOL_ACCESS`), `backend-api/backend/routers/app/workspace_mcp/access.py` (middleware), `frontend/src/lib/workspaceBridge/access.ts` (tab check)
 - Server-sent instructions: `agent/mcp-server/src/bridge/instructions.ts` (`SERVER_INSTRUCTIONS`)
 - Browser-side handler: `frontend/src/components/AI/hooks/useWorkspaceBridgeCommandHandler.ts`, `frontend/src/components/AI/WorkspaceBridgeConnectionManager.tsx`, `frontend/src/components/AI/workspaceBridgeProtocol.ts`
 - Companion dialog: `frontend/src/components/LayoutAuth/McpCompanionModal.tsx`, store at `frontend/src/lib/state/workspaceBridge.ts`

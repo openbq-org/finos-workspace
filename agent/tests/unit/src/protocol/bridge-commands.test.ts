@@ -21,7 +21,6 @@ const EXPECTED_NAMES = [
   "update_dashboard_layout",
   "manage_navigation_bar",
   "add_generative_widget",
-  "assign_tasks_to_agents",
   "navigate_workspace",
   "manage_backends",
   "manage_apps",
@@ -87,11 +86,6 @@ const EXAMPLES: Record<string, unknown> = {
     name: "Price",
     description: "AAPL close",
     data: "<p>AAPL closed at 100</p>",
-  },
-  assign_tasks_to_agents: {
-    task_requests: [
-      { id: "t-1", description: "Do the thing", assigned_agent_id: "a-1" },
-    ],
   },
   navigate_workspace: { operation: "tab", tab_id: "aapl-analysis" },
   manage_backends: { operation: "add", name: "Example", url: "https://example.com" },

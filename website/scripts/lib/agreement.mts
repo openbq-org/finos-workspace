@@ -2,8 +2,6 @@ import { readReference } from "./reference.mts";
 
 type Json = Record<string, any>;
 
-const AGENT_ONLY_COMMANDS = ["execute_agent_tool"];
-
 function canonical(value: unknown): string {
   return JSON.stringify(value, (_key, inner: unknown) =>
     inner !== null && typeof inner === "object" && !Array.isArray(inner)
@@ -39,11 +37,10 @@ function bridgeProblems(problems: string[]): void {
   if (canonical(frontend.errorCodes) !== canonical(backend.errorCodes)) {
     problems.push(`the errors of the bridge: the web app has ${JSON.stringify(frontend.errorCodes)} and the API has ${JSON.stringify(backend.errorCodes)}`);
   }
-  const sent = (backend.commands as Json[]).map((command) => command.name as string);
-  const expected = [...sent, ...AGENT_ONLY_COMMANDS].sort();
+  const sent = (backend.commands as Json[]).map((command) => command.name as string).sort();
   const accepted = [...(frontend.commands as string[])].sort();
-  if (canonical(accepted) !== canonical(expected)) {
-    problems.push(`the commands of the bridge: the web app runs ${JSON.stringify(accepted)}, and the API sends ${JSON.stringify(sent)} besides ${JSON.stringify(AGENT_ONLY_COMMANDS)}`);
+  if (canonical(accepted) !== canonical(sent)) {
+    problems.push(`the commands of the bridge: the web app runs ${JSON.stringify(accepted)}, and the API sends ${JSON.stringify(sent)}`);
   }
   const presenceMs = (backend.constants.presenceTtlSeconds as number) * 1000;
   if (!((frontend.limits.heartbeatIntervalMs as number) < presenceMs)) {

@@ -30,6 +30,7 @@ from workspace_mcp.server.tools import (
     backends as backends_tools,
     dashboards as dashboards_tools,
     generative as generative_tools,
+    library as library_tools,
     navigation as navigation_tools,
     snapshot as snapshot_tools,
     widgets as widgets_tools,
@@ -163,5 +164,6 @@ def create_mcp_server(
     generative_tools.register(server, runner)
     backends_tools.register(server, runner)
     agents_tools.register(server, runner)
+    library_tools.register(server, runner)
 
     return server

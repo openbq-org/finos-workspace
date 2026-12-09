@@ -73,6 +73,7 @@ export interface McpServer {
   sourceId?: string;
   declaredName?: string;
   authType?: "oauth" | "token";
+  isDefault?: boolean;
 }
 
 export interface McpConnection {

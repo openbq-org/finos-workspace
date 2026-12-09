@@ -6,7 +6,7 @@ import { makeEnhancePromptTool } from "./enhance-prompt.ts";
 import { makeLlmThinkTool } from "./think.ts";
 import { makeTableFromTextTool } from "./table-from-text.ts";
 import { makeHtmlArtifactTool } from "./html-artifact.ts";
-import { makePluginArtifactTool } from "./plugin-artifact.ts";
+import { makeGetComponentSchemaTool, makePluginArtifactTool } from "./plugin-artifact.ts";
 
 const NATIVE_TOOL_NAMES = [
   "enhance_prompt",
@@ -15,6 +15,7 @@ const NATIVE_TOOL_NAMES = [
   "create_html_artifact",
   "create_app",
   "show_plugin_artifact",
+  "get_component_schema",
   "suggest_followups",
   "recall_conversation",
   "load_tools",
@@ -51,6 +52,7 @@ export function makeNativeTools(ctx: NativeToolsContext): ToolSet {
         pendingTables: ctx.pendingTables,
         artifactQueue: ctx.artifactQueue,
       }),
+      get_component_schema: makeGetComponentSchemaTool(ctx.pluginArtifacts),
     }),
   };
 }

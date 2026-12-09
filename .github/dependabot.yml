@@ -6,6 +6,7 @@ updates:
       - /
       - /.github/actions/*
     target-branch: develop
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
     groups:
@@ -23,6 +24,7 @@ updates:
       - /docs/examples/reference-backend/typescript
       - /docs/examples/sql-explorer
     target-branch: develop
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
     groups:
@@ -37,6 +39,7 @@ updates:
       - /docs/examples/reference-agent/python
       - /docs/examples/reference-backend/python
     target-branch: develop
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
     groups:
@@ -52,6 +55,7 @@ updates:
       - /docs/examples/backend
       - /frontend
     target-branch: develop
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
     groups:

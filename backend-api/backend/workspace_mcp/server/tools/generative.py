@@ -12,6 +12,7 @@ from workspace_mcp.server._helpers import (
     literal_values,
     validate_add_generative_widget_request,
 )
+from workspace_mcp.server.access import tool_options
 
 
 def register(server: FastMCP, run: CommandRunner) -> None:
@@ -24,7 +25,8 @@ def register(server: FastMCP, run: CommandRunner) -> None:
                 "operation='add_tabs', then navigate_workspace to the generated "
                 "slug tab_id, then call this tool without inner_tab."
             ),
-        )
+        ),
+        **tool_options("add_generative_widget"),
     )
     async def add_generative_widget(  # noqa: PLR0913, PLR0917
         widget_type: Annotated[

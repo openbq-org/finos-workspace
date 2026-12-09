@@ -4,6 +4,11 @@ import { Hono } from "hono";
 import { agentsRouter } from "../../../src/routes/agents.ts";
 import { createStatusRouter } from "../../../src/routes/status.ts";
 import { createLocalStore, type Store } from "../../../src/lib/store.ts";
+import { createApp } from "../../../src/app.ts";
+import { createLimits } from "../../../src/auth/limits.ts";
+import type { WorkspaceClient } from "../../../src/auth/workspace-client.ts";
+import { loadConfig } from "../../../src/lib/config.ts";
+import { agentSkillContent } from "../../../src/skills/index.ts";
 
 function app(store: Store = createLocalStore()) {
   const a = new Hono();
@@ -67,6 +72,60 @@ describe("GET /agents.json", () => {
     };
     expect(body.default_agent.skills.map((s) => s.slug)).toEqual(["html-report", "html-table", "html-chart"]);
     expect(body.default_agent.skills.every((s) => s.description.length > 0)).toBe(true);
+  });
+});
+
+describe("GET /v1/skills/:slug", () => {
+  it("answers the slug, the description and the body of a skill that the descriptor lists", async () => {
+    const descriptor = (await (await app().request("/agents.json")).json()) as {
+      default_agent: { skills: { slug: string; description: string }[] };
+    };
+    for (const listed of descriptor.default_agent.skills) {
+      const res = await app().request(`/v1/skills/${listed.slug}`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        slug: listed.slug,
+        description: listed.description,
+        content: agentSkillContent(listed.slug),
+      });
+    }
+  });
+
+  it("answers 404 with an error for a slug that the agent does not have", async () => {
+    const res = await app().request("/v1/skills/no-such-skill");
+    expect(res.status).toBe(404);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toContain("no skill");
+  });
+
+  it("needs no token, as agents.json needs none, while the other /v1 routes refuse a request without one", async () => {
+    const rejecting: WorkspaceClient = {
+      async getUser() {
+        return { ok: false, reason: "rejected" };
+      },
+      async recordQuery() {
+        return { ok: true, value: undefined };
+      },
+      async recordTokens() {},
+      async authorize() {
+        return { ok: true, value: { allowed: true, deniedModel: null, deniedTools: [], disabledCapabilities: [] } };
+      },
+      async ready() {
+        return true;
+      },
+    };
+    const config = loadConfig({
+      WORKSPACE_API_URL: "http://api:8000",
+      WORKSPACE_ORIGIN: "http://localhost:3000",
+      AGENT_METERING_TOKEN: "metering-token",
+      AGENT_SCOPE_SECRET: "0123456789abcdef0123",
+      AGENT_CORS_ORIGINS: "http://localhost:3000",
+    });
+    const store = createLocalStore();
+    const secured = createApp({ config, workspace: rejecting, store, limits: createLimits({ store, maxConcurrent: 4 }) });
+    expect((await secured.request("/v1/skills/html-report")).status).toBe(200);
+    expect((await secured.request("/v1/skills/no-such-skill")).status).toBe(404);
+    expect((await secured.request("/v1/query", { method: "POST" })).status).toBe(401);
   });
 });
 

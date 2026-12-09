@@ -2,7 +2,7 @@
 
 ## Choose a renderer
 
-Use the renderer the user asks for when it is available. For a chart in chat, prefer a component that supports the requested chart unless the user asks for HTML/SVG. Load the components group when it is listed to inspect the component IDs and data schemas. For example, if `plotly-charts/chart` is offered, use `show_plugin_artifact` with that component for bars, lines, points or pie slices. Follow its schema for the traces and let the component apply its theme.
+Use the renderer the user asks for when it is available. For a chart in chat, prefer a component that supports the requested chart unless the user asks for HTML/SVG. Load the components group when it is listed to see the component IDs, then call `get_component_schema` for the component you choose. For example, if `plotly-charts/chart` is offered, use `show_plugin_artifact` with that component for bars, lines, points or pie slices. Follow its schema for the traces and let the component apply its theme.
 
 For a requested HTML/SVG chart, or when no offered component supports the chart, use `create_html_artifact` from the render group. If a named renderer is unavailable, say so and identify an HTML fallback as a static chart. If the user requires that renderer exclusively, explain its availability.
 

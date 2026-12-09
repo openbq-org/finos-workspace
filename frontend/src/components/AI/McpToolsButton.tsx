@@ -4,26 +4,28 @@ import Icon from "~/components/Icon";
 import Tooltip from "~/components/Tooltip";
 import { useShallowCopilotStore } from "~/lib/state/copilot";
 import { useShallowMcpToolsStore } from "~/lib/state/mcpTools";
+import { useWorkspaceToolsChoice } from "~/lib/state/workspaceTools";
 import { cn } from "~/lib/utils";
 import { McpToolsDropdown } from "./McpToolsDropdown";
 
 export function McpToolsButton() {
-  const contextEnabled = useShallowCopilotStore(
-    (s) =>
-      Boolean(s.selectedCopilot?.features?.["mcp-tools"]) ||
-      (s.orchestrationModeEnabled &&
-        s.externalCopilotHolders?.some(
-          (holder) =>
-            holder.enabled !== false &&
-            holder.copilots?.some((agent) => agent.features?.["mcp-tools"] === true),
-        )),
+  const contextEnabled = useShallowCopilotStore((s) =>
+    Boolean(s.selectedCopilot?.features?.["mcp-tools"]),
   );
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
-  const enabledToolCount = useShallowMcpToolsStore((state) =>
+  const serverToolCount = useShallowMcpToolsStore((state) =>
     state.getEnabledToolCount(),
   );
+  const workspaceTools = useWorkspaceToolsChoice();
+  const enabledToolCount =
+    serverToolCount +
+    (workspaceTools.ready
+      ? workspaceTools.tools.filter(
+          (tool) => !workspaceTools.disabled.includes(tool.name),
+        ).length
+      : 0);
 
   return (
     <div className="relative flex items-center gap-1 h-8">

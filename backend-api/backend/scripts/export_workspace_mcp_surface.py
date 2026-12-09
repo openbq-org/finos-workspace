@@ -49,8 +49,12 @@ async def _collect_workspace_mcp_surface() -> dict[str, Any]:
                 "description": tool.description,
                 "parameters": tool.parameters,
                 "output_schema": getattr(tool, "output_schema", None),
-                "annotations": getattr(tool, "annotations", None),
-                "meta": getattr(tool, "meta", None),
+                "annotations": (
+                    tool.annotations.model_dump(mode="json", by_alias=True, exclude_none=True)
+                    if tool.annotations
+                    else None
+                ),
+                "meta": tool.meta,
                 "tags": sorted(getattr(tool, "tags", []) or []),
             }
         )

@@ -404,6 +404,7 @@ class MCPServers(Base, UUIDMixin, DateMixin):
     headers: Mapped[dict[str, dict[str, str]] | None] = mapped_column(
         EncryptedType("mcp_servers.headers")
     )
+    disabled_workspace_tools: Mapped[list[str] | None] = mapped_column(JSONType)
 
 
 class MCPOAuthGrant(Base, UUIDMixin, DateMixin):

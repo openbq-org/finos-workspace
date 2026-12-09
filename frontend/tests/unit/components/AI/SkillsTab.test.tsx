@@ -33,18 +33,6 @@ vi.mock("~/lib/state/skillsLibrary", () => ({
   useShallowSkillsLibraryStore: mockUseShallowSkillsLibraryStore,
 }));
 
-const agentState = vi.hoisted(() => ({
-  agent: null as null | {
-    name: string;
-    skills: { slug: string; description: string }[];
-  },
-}));
-
-vi.mock("~/lib/state/copilot", () => ({
-  useShallowCopilotStore: (selector: (state: unknown) => unknown) =>
-    selector({ selectedCopilot: agentState.agent }),
-}));
-
 vi.mock("usehooks-ts", () => ({
   useDebounceValue: (value: unknown) => [value],
 }));
@@ -261,7 +249,6 @@ function getSkillHeader(slug: string) {
 describe("SkillsTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    agentState.agent = null;
     setupMocks();
   });
 
@@ -291,22 +278,33 @@ describe("SkillsTab", () => {
       pluginName: "Forecast chart",
     };
 
-    it("shows them with the plugin's name and without edit, delete or select", () => {
+    it("are not listed: they show under Workspace Tools", () => {
       setupMocks([...mockSkills, fromPlugin]);
       renderSkillsTab();
 
-      expect(screen.getByText("forecast-charts")).toBeInTheDocument();
-      expect(screen.getByText("How to draw a forecast")).toBeInTheDocument();
-      expect(screen.getByText("Forecast chart")).toBeInTheDocument();
+      expect(screen.queryByText("forecast-charts")).not.toBeInTheDocument();
+      expect(screen.queryByText("Forecast chart")).not.toBeInTheDocument();
       expect(screen.getAllByRole("checkbox")).toHaveLength(mockSkills.length);
     });
 
-    it("shows them when they are the only skills", () => {
+    it("leave the empty state when they are the only skills", () => {
       setupMocks([fromPlugin]);
       renderSkillsTab();
 
-      expect(screen.getByText("forecast-charts")).toBeInTheDocument();
-      expect(screen.queryByText("No Skills added")).not.toBeInTheDocument();
+      expect(screen.queryByText("forecast-charts")).not.toBeInTheDocument();
+      expect(screen.getByText("No Skills added")).toBeInTheDocument();
+    });
+
+    it("are not found by the search", async () => {
+      const user = userEvent.setup();
+      setupMocks([...mockSkills, fromPlugin]);
+      renderSkillsTab();
+
+      await user.type(screen.getByPlaceholderText("Search for skills"), "forecast");
+
+      await waitFor(() => {
+        expect(screen.getByTestId("results-not-found")).toBeInTheDocument();
+      });
     });
   });
 
@@ -767,46 +765,6 @@ describe("SkillsTab", () => {
         expect(screen.getByText("data-viz")).toBeInTheDocument();
         expect(screen.getByText("report-gen")).toBeInTheDocument();
       });
-    });
-  });
-  describe("The agent's skills", () => {
-    const agent = {
-      name: "Agent",
-      skills: [
-        { slug: "html-report", description: "HTML reports" },
-        { slug: "html-chart", description: "Chart colors" },
-      ],
-    };
-
-    it("lists them with the agent's name, and nothing to edit or delete", () => {
-      agentState.agent = agent;
-      renderSkillsTab();
-
-      expect(screen.getByText("html-report")).toBeInTheDocument();
-      expect(screen.getByText("HTML reports")).toBeInTheDocument();
-      expect(screen.getAllByText("Agent")).toHaveLength(2);
-      expect(screen.getAllByTestId("icon-edit")).toHaveLength(mockSkills.length);
-      expect(screen.getAllByTestId("icon-trash-02")).toHaveLength(mockSkills.length);
-    });
-
-    it("shows them instead of the empty state when the user has no skills", () => {
-      agentState.agent = agent;
-      setupMocks([]);
-      renderSkillsTab();
-
-      expect(screen.queryByText("No Skills added")).not.toBeInTheDocument();
-      expect(screen.getByText("html-chart")).toBeInTheDocument();
-    });
-
-    it("give way to a user's skill with the same slug", () => {
-      agentState.agent = {
-        name: "Agent",
-        skills: [{ slug: "data-viz", description: "The agent's charts" }],
-      };
-      renderSkillsTab();
-
-      expect(screen.getAllByText("data-viz")).toHaveLength(1);
-      expect(screen.queryByText("The agent's charts")).not.toBeInTheDocument();
     });
   });
 });

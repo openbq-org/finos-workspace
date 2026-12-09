@@ -43,3 +43,10 @@ export function agentSkillContent(slug: string): string {
   if (content === undefined) throw new Error(`The agent has no skill named ${slug}.`);
   return content;
 }
+
+export function agentSkill(slug: string): (CatalogSkill & { content: string }) | null {
+  const skill = AGENT_SKILLS.find((entry) => entry.slug === slug);
+  const content = CONTENT.get(slug);
+  if (skill === undefined || content === undefined) return null;
+  return { slug: skill.slug, description: skill.description, content };
+}

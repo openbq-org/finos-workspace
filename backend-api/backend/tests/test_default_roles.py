@@ -19,6 +19,7 @@ from scripts.create_metering_token import create_metering_token
 from tests.fixtures.base import settings
 from tests.fixtures.organization import ADMIN_ENTITY, MEMBER_UUID
 from utilities.config import DefaultMCPServer
+from workspace_mcp.server.access import WORKSPACE_TOOLS_SERVER_URL
 
 AGENT_USER = app_helpers.AGENT_USER_ROLE
 SHARER = app_helpers.SHARER_ROLE
@@ -74,7 +75,7 @@ class TestTheDefaultRoles:
         assert {(grant.server_url, grant.tool_name) for grant in access.mcp} == {
             (schemas.normalize_mcp_url(server.url), schemas.ALL_MCP_TOOLS)
             for server in settings.DEFAULT_MCP_SERVERS
-        }
+        } | {(WORKSPACE_TOOLS_SERVER_URL, schemas.ALL_MCP_TOOLS)}
         sharer_access = await app_helpers.get_role_copilot_access(db_session, [roles[SHARER]])
         assert (sharer_access.models, sharer_access.mcp) == ([], [])
 
@@ -91,7 +92,27 @@ class TestTheDefaultRoles:
 
         access = await app_helpers.get_role_copilot_access(db_session, [roles[AGENT_USER]])
         assert [(grant.server_url, grant.tool_name) for grant in access.mcp] == [
-            ("http://tools.example.com:8787/mcp", schemas.ALL_MCP_TOOLS)
+            ("http://tools.example.com:8787/mcp", schemas.ALL_MCP_TOOLS),
+            (WORKSPACE_TOOLS_SERVER_URL, schemas.ALL_MCP_TOOLS),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_role_that_an_admin_creates_grants_the_workspace_tools(
+        self, organization, admin_client, db_session
+    ):
+        name = f"Analysts {uuid4().hex[:8]}"
+        response = await admin_client.post("/admin/role", json={"name": name, "description": "Analysts"})
+        assert response.status_code == 200, response.text
+        role_uuid = (
+            await db_session.execute(
+                select(models.Role.uuid).where(models.Role.entity_uuid == ADMIN_ENTITY, models.Role.name == name)
+            )
+        ).scalar_one()
+        organization.roles.append(role_uuid)
+
+        access = await app_helpers.get_role_copilot_access(db_session, [role_uuid])
+        assert [(grant.server_url, grant.tool_name) for grant in access.mcp] == [
+            (WORKSPACE_TOOLS_SERVER_URL, schemas.ALL_MCP_TOOLS)
         ]
 
     @pytest.mark.asyncio

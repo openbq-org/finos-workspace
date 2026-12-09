@@ -11,6 +11,7 @@ from workspace_mcp.server._helpers import (
     invalid_request,
     literal_values,
 )
+from workspace_mcp.server.access import tool_options
 
 
 def register(server: FastMCP, run: CommandRunner) -> None:
@@ -24,7 +25,8 @@ def register(server: FastMCP, run: CommandRunner) -> None:
                 "For update, pass name; omitted dashboard_id resolves to the "
                 "current dashboard the same way read does."
             ),
-        )
+        ),
+        **tool_options("manage_dashboard"),
     )
     async def manage_dashboard(
         operation: Annotated[DashboardOperation, Field(description="What to do with the dashboard.")],

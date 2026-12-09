@@ -3,7 +3,6 @@ import type { Chat, ToolMessage } from "~/lib/state/copilot";
 import {
   AVAILABLE_FUNCTIONS,
   addGenerativeWidgetInputArguments,
-  assignTasksToAgentInputArguments,
   functionCallSchema,
   GET_WIDGET_DATA_FUNCTIONS,
   getParamOptionsInputArguments,
@@ -187,40 +186,6 @@ describe("ai.ts utility functions", () => {
     });
   });
 
-  describe("assignTasksToAgentInputArguments", () => {
-    it("should accept valid task requests", () => {
-      const result = assignTasksToAgentInputArguments.safeParse({
-        task_requests: [
-          {
-            id: "task-1",
-            description: "Analyze stock data",
-            assigned_holder_url: "https://example.com/holder",
-            assigned_agent_id: "agent-123",
-          },
-        ],
-      });
-      expect(result.success).toBe(true);
-    });
-
-    it("should accept empty task_requests array", () => {
-      const result = assignTasksToAgentInputArguments.safeParse({
-        task_requests: [],
-      });
-      expect(result.success).toBe(true);
-    });
-
-    it("should reject missing required fields", () => {
-      const result = assignTasksToAgentInputArguments.safeParse({
-        task_requests: [
-          {
-            id: "task-1",
-          },
-        ],
-      });
-      expect(result.success).toBe(false);
-    });
-  });
-
   describe("addGenerativeWidgetInputArguments", () => {
     it("should accept a note with string data", () => {
       const result = addGenerativeWidgetInputArguments.safeParse({
@@ -387,22 +352,13 @@ describe("ai.ts utility functions", () => {
     });
 
     describe("assign_tasks_to_agents function", () => {
-      it("should accept valid assign_tasks_to_agents call", () => {
+      it("is not a function the agent can call", () => {
         const result = functionCallSchema.safeParse({
           function: "assign_tasks_to_agents",
-          input_arguments: {
-            task_requests: [
-              {
-                id: "task-1",
-                description: "Research market trends",
-                assigned_holder_url: "https://api.example.com",
-                assigned_agent_id: "research-agent",
-              },
-            ],
-          },
+          input_arguments: { task_requests: [] },
           extra_state: {},
         });
-        expect(result.success).toBe(true);
+        expect(result.success).toBe(false);
       });
     });
 
@@ -573,10 +529,6 @@ describe("ai.ts utility functions", () => {
 
     it("should contain update_widget_in_dashboard", () => {
       expect(AVAILABLE_FUNCTIONS).toContain("update_widget_in_dashboard");
-    });
-
-    it("should contain assign_tasks_to_agents", () => {
-      expect(AVAILABLE_FUNCTIONS).toContain("assign_tasks_to_agents");
     });
 
     it("should contain execute_agent_tool", () => {

@@ -4,7 +4,6 @@ export const SSE_BRIDGE_COMMANDS: ReadonlySet<string> = new Set([
   "get_params_options",
   "manage_navigation_bar",
   "add_generative_widget",
-  "assign_tasks_to_agents",
 ]);
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -66,7 +65,6 @@ export function normalizeBridgeArgs(
       };
     }
     case "manage_navigation_bar":
-    case "assign_tasks_to_agents":
       return input;
     default:
       return input;

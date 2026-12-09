@@ -53,6 +53,7 @@ vi.mock("~/lib/utils/workspaceDashboard", () => ({
 }));
 
 import { useWorkspaceBridgeSnapshot } from "~/components/AI/hooks/useWorkspaceBridgeSnapshot";
+import { useAccessStore } from "~/lib/state/access";
 
 describe("useWorkspaceBridgeSnapshot", () => {
   beforeEach(() => {
@@ -97,10 +98,8 @@ describe("useWorkspaceBridgeSnapshot", () => {
       lastVisitedPage: "/app/dashboard/dashboard-1",
     });
     mockUseCopilotStoreGetState.mockReturnValue({
-      orchestrationModeEnabled: false,
       externalCopilotHolders: [],
       selectedCopilot: null,
-      agentOrchestrationMap: {},
       customFeatureStates: {},
     });
     mockUseMcpToolsStoreGetState.mockReturnValue({
@@ -116,6 +115,33 @@ describe("useWorkspaceBridgeSnapshot", () => {
       current_tab_name: "__no_tab__",
       tabs: [],
       groups: [],
+    });
+  });
+
+  it("tells the account type, its rights and which dashboards are locked", () => {
+    useAccessStore.setState({ access: { user_type: "User", sharing: "share" } });
+    const items = mockUseAppStoreGetState().items;
+    items["dashboard-2"].data.locked = true;
+
+    const snapshot = takeSnapshot();
+
+    expect(snapshot.access).toEqual({
+      user_type: "User",
+      may_add_connections: false,
+      can_share: true,
+    });
+    expect(
+      snapshot.dashboards.map(({ dashboard_id, locked }) => ({ dashboard_id, locked })),
+    ).toEqual([
+      { dashboard_id: "dashboard-1", locked: false },
+      { dashboard_id: "dashboard-2", locked: true },
+    ]);
+
+    useAccessStore.setState({ access: null });
+    expect(takeSnapshot().access).toEqual({
+      user_type: null,
+      may_add_connections: false,
+      can_share: false,
     });
   });
 
@@ -166,17 +192,14 @@ describe("useWorkspaceBridgeSnapshot", () => {
 
   it("includes enabled feature flags as workspace_options", () => {
     mockUseCopilotStoreGetState.mockReturnValue({
-      orchestrationModeEnabled: true,
       externalCopilotHolders: [],
       selectedCopilot: {
         id: "copilot-1",
         features: {
-          "agent-orchestration": true,
           "mcp-tools": true,
           "widget-global-search": true,
         },
       },
-      agentOrchestrationMap: {},
       customFeatureStates: {},
     });
     mockUseMcpToolsStoreGetState.mockReturnValue({
@@ -187,23 +210,18 @@ describe("useWorkspaceBridgeSnapshot", () => {
     const snapshot = result.current();
 
     expect(snapshot.workspace_options).toEqual(
-      expect.arrayContaining([
-        "agent-orchestration",
-        "mcp-tools",
-        "widget-global-search",
-      ]),
+      expect.arrayContaining(["mcp-tools", "widget-global-search"]),
     );
+    expect(snapshot.workspace_state).not.toHaveProperty("agents");
   });
 
   it("omits mcp-tools when no tools are enabled even if the feature is on", () => {
     mockUseCopilotStoreGetState.mockReturnValue({
-      orchestrationModeEnabled: false,
       externalCopilotHolders: [],
       selectedCopilot: {
         id: "copilot-1",
         features: { "mcp-tools": true },
       },
-      agentOrchestrationMap: {},
       customFeatureStates: {},
     });
     mockUseMcpToolsStoreGetState.mockReturnValue({
@@ -216,3 +234,8 @@ describe("useWorkspaceBridgeSnapshot", () => {
     expect(snapshot.workspace_options).not.toContain("mcp-tools");
   });
 });
+
+function takeSnapshot() {
+  const { result } = renderHook(() => useWorkspaceBridgeSnapshot());
+  return result.current();
+}

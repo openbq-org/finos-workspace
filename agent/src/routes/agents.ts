@@ -2,9 +2,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { configuredModels } from "../lib/config.ts";
 import { getLogger } from "../lib/logger.ts";
-import { defineRoute, named } from "../lib/openapi.ts";
+import { defineRoute, errorBody, named } from "../lib/openapi.ts";
 import { transcribeModel } from "../lib/transcribe.ts";
-import { agentSkills } from "../skills/index.ts";
+import { agentSkill, agentSkills } from "../skills/index.ts";
 
 const logger = getLogger(["app", "routes", "agents"]);
 
@@ -51,6 +51,33 @@ export const agentsDescriptorRoute = defineRoute({
         "output",
       ),
     },
+  ],
+  secured: false,
+});
+
+export const agentSkillRoute = defineRoute({
+  method: "GET",
+  path: "/v1/skills/:slug",
+  tag: "service",
+  summary: "One skill of the agent, with its body, which the Workspace shows and gives to its MCP companion.",
+  description:
+    "Answers the slug, the description and the Markdown body of one skill that the agent offers in its descriptor. It answers 404 when the agent has no skill with that slug.",
+  parameters: [{ name: "slug", in: "path", required: true, description: "The slug of the skill, as the descriptor lists it." }],
+  responses: [
+    {
+      code: "200",
+      description: "The skill.",
+      schema: named(
+        "AgentSkill",
+        z.object({
+          slug: z.string().describe("The slug of the skill."),
+          description: z.string().describe("When to use the skill."),
+          content: z.string().describe("The body of the skill, in Markdown."),
+        }),
+        "output",
+      ),
+    },
+    { code: "404", description: "The agent has no skill with that slug.", schema: errorBody },
   ],
   secured: false,
 });
@@ -108,4 +135,10 @@ agentsRouter.get(agentsDescriptorRoute.path, (c) => {
       },
     },
   });
+});
+
+agentsRouter.get(agentSkillRoute.path, (c) => {
+  const skill = agentSkill(c.req.param("slug") ?? "");
+  if (skill === null) return c.json({ error: "The agent has no skill with that slug." }, 404);
+  return c.json(skill);
 });

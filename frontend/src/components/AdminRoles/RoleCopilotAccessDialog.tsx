@@ -11,6 +11,7 @@ import {
   normalizeMcpUrl,
 } from "~/lib/state/copilotAccess";
 import { useShallowMcpToolsStore } from "~/lib/state/mcpTools";
+import { useWorkspaceToolsServer } from "~/lib/state/workspaceTools";
 import { Button } from "../ds/atoms/Button";
 import { Checkbox } from "../ds/atoms/Checkbox";
 import { BaseDialog } from "../ds/dialogs/BaseDialog";
@@ -44,6 +45,7 @@ export default function RoleCopilotAccessDialog({ open, onClose, role }: Props) 
     externalCopilotHolders: s.externalCopilotHolders,
   }));
   const servers = useShallowMcpToolsStore((s) => s.servers);
+  const workspaceTools = useWorkspaceToolsServer();
 
   const { data: granted, isLoading } = useQuery({
     queryKey: ["roleCopilotAccess", roleUuid],
@@ -97,6 +99,14 @@ export default function RoleCopilotAccessDialog({ open, onClose, role }: Props) 
 
   const mcpServers = useMemo<McpServerTools[]>(() => {
     const byUrl = new Map<string, McpServerTools>();
+    if (workspaceTools.url) {
+      const url = normalizeMcpUrl(workspaceTools.url);
+      byUrl.set(url, {
+        url,
+        name: "Workspace Tools",
+        tools: workspaceTools.tools.map((t) => t.name),
+      });
+    }
     for (const server of servers) {
       const url = normalizeMcpUrl(server.url);
       if (byUrl.has(url)) continue;
@@ -114,7 +124,7 @@ export default function RoleCopilotAccessDialog({ open, onClose, role }: Props) 
       byUrl.set(g.server_url, entry);
     }
     return [...byUrl.values()];
-  }, [servers, granted]);
+  }, [workspaceTools.url, workspaceTools.tools, servers, granted]);
 
   const toggle = (
     set: Set<string>,

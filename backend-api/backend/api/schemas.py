@@ -1007,9 +1007,16 @@ class MCPServer(BaseModel):
         description="The names of the headers that the user saved for the server.",
     )
     has_token: bool = Field(False, description="Whether the user saved an authorization token for the server.")
+    is_default: bool = Field(
+        False,
+        description=(
+            "Whether the deployment gives the server to every user (DEFAULT_MCP_SERVERS). A default server can be "
+            "switched on and off, but not changed or removed."
+        ),
+    )
 
     def stored_fields(self) -> dict:
-        return self.model_dump(exclude={"custom_header_names", "has_token"})
+        return self.model_dump(exclude={"custom_header_names", "has_token", "is_default"})
 
 
 class MCPServers(BaseModel):

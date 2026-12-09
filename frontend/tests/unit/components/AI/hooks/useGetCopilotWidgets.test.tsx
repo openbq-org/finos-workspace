@@ -76,8 +76,6 @@ vi.mock("~/lib/state/copilot", () => ({
       },
       getCurrentChat: () => ({ messages: copilotTestState.messages }),
       getCurrentChatArtifacts: vi.fn(),
-      orchestrationModeEnabled: false,
-      agentOrchestrationMap: {},
       externalCopilotHolders: [],
       actionHistory: [],
     }),

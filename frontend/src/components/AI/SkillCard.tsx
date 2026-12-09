@@ -112,29 +112,3 @@ export const SkillCard = memo(function SkillCard({
     </LibraryRow>
   );
 });
-
-export const AgentSkillCard = memo(function AgentSkillCard({
-  skill,
-  agentName,
-}: {
-  skill: Pick<Skill, "slug" | "description">;
-  agentName: string;
-}) {
-  return (
-    <LibraryRow>
-      <div className="flex items-start gap-2 pl-6">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-xs font-medium text-ds-text-heading">{skill.slug}</span>
-          <span className="text-xs text-ds-text-caption truncate">
-            {skill.description}
-          </span>
-        </div>
-        <Tooltip message={`Comes with ${agentName}. It cannot be edited or deleted.`}>
-          <span className="shrink-0 rounded bg-general-bg-secondary px-1.5 py-0.5 text-2xs text-ds-text-caption">
-            {agentName}
-          </span>
-        </Tooltip>
-      </div>
-    </LibraryRow>
-  );
-});

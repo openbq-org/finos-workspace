@@ -55,12 +55,9 @@ export function createMessageGroups(messages: Message[], isLoading = false) {
       lastMessage.role === "system" &&
       lastMessage.content.eventType === "INFO"
     ) {
-      const wasOrchestrating = lastMessage.orchestrationModeEnabled ?? false;
-      if (wasOrchestrating && lastMessage.content.message) {
+      if (isActiveGroup && lastMessage.content.message) {
         group.groupTitle = lastMessage.content.message;
-      } else if (isActiveGroup && lastMessage.content.message) {
-        group.groupTitle = lastMessage.content.message;
-      } else if (!(wasOrchestrating || isActiveGroup)) {
+      } else if (!isActiveGroup) {
         group.groupTitle = "Step-by-step reasoning";
       }
     }

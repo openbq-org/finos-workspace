@@ -30,7 +30,7 @@ import { LIMITS } from "~/lib/types/widgetsContract";
 import { cn, uuidv4 } from "~/lib/utils";
 import { fetchRequest, sourceStreamHref } from "~/lib/utils/fetch";
 import { bodyParamNames, buildWidgetRequest } from "~/lib/utils/widgetRequest";
-import { provideWidgetRows } from "~/lib/widgetRowsRegistry";
+import { provideWidgetContext, provideWidgetRows } from "~/lib/widgetRowsRegistry";
 import { useActionIcon } from "./actionIcon";
 import {
   assetPath,
@@ -194,7 +194,6 @@ function PluginWidgetBody({
   const frameRef = useRef<PluginFrameHandle>(null);
   const [status, setStatus] = useState<FrameStatus>({ kind: "booting" });
   const [link, setLink] = useState<string | null>(null);
-  const [copilotContext, setCopilotContext] = useState<unknown>(undefined);
   const actionGrant = useRef(0);
   const notifyLimiter = useRef(
     new RateLimiter(NOTIFY_RATE.perSecond, NOTIFY_RATE.burst),
@@ -802,13 +801,13 @@ function PluginWidgetBody({
     exportsAvailable.includes("copilotContext");
   useEffect(() => {
     if (!wantsCopilotContext) return;
-    frameRef.current
-      ?.callExport("copilotContext", [])
-      .then((value) => {
-        if (jsonSize(value) <= MAX_COPILOT_CONTEXT_BYTES) setCopilotContext(value);
-      })
-      .catch(() => undefined);
-  }, [wantsCopilotContext, data]);
+    return provideWidgetContext(widget.id, async () => {
+      const frame = frameRef.current;
+      if (!frame) throw new Error("the widget is not running");
+      const value = await frame.callExport("copilotContext", []);
+      return jsonSize(value) <= MAX_COPILOT_CONTEXT_BYTES ? value : undefined;
+    });
+  }, [wantsCopilotContext, widget.id]);
 
   const providesRows =
     !widget.raw &&
@@ -989,13 +988,7 @@ function PluginWidgetBody({
         elementRightNextToTitle={renderRow0Params}
         elementBelowNavbar={renderBelowNavbarRows}
         aiEnabled={true}
-        aiData={
-          widget.raw
-            ? rows.data
-            : copilotContext === undefined
-              ? shownData
-              : { data: shownData, context: copilotContext }
-        }
+        aiData={widget.raw ? rows.data : shownData}
         extraNavbarElements={
           navbarButtons.length || widget.raw ? (
             <>

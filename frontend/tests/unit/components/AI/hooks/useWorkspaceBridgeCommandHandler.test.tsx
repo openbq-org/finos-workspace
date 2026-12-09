@@ -2,7 +2,6 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockGetSnapshot = vi.fn(() => ({ generated_at: 123 }));
-const mockGetQueryFetchParams = vi.fn();
 const mockReadWidget = vi.fn();
 const mockCreateWidget = vi.fn();
 const mockUpdateWidget = vi.fn();
@@ -14,7 +13,6 @@ const mockUpdateDashboard = vi.fn();
 const mockUpdateDashboardLayout = vi.fn();
 const mockGetWidgetData = vi.fn();
 const mockGetParamOptions = vi.fn();
-const mockAssignTasksToAgents = vi.fn();
 const mockAddGenerativeWidget = vi.fn();
 const mockManageNavigationBar = vi.fn();
 const mockExecuteAgentTool = vi.fn();
@@ -29,6 +27,8 @@ const mockGetAllUserApps = vi.fn();
 const mockGetAllSharedUserApps = vi.fn();
 const mockCreateCustomTemplateTab = vi.fn();
 const mockAddTab = vi.fn();
+const mockHandleLibraryCommand = vi.fn();
+const mockFetchAgentSkill = vi.fn();
 
 const backendApiSource = {
   id: "backend-1",
@@ -162,10 +162,6 @@ vi.mock("~/components/AI/hooks/useActiveWorkspaceDashboardId", () => ({
   useActiveWorkspaceDashboardId: () => "current-dashboard-id",
 }));
 
-vi.mock("~/components/AI/hooks/useAiFetchRequestInit", () => ({
-  useAiFetchRequestInit: () => [mockGetQueryFetchParams],
-}));
-
 vi.mock("~/api/workspace.api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/api/workspace.api")>()),
   readWidget: (...args: unknown[]) => mockReadWidget(...args),
@@ -183,7 +179,6 @@ vi.mock("~/components/AI/hooks/useFunctionCall", () => ({
   useFunctionCall: () => ({
     getWidgetData: (...args: unknown[]) => mockGetWidgetData(...args),
     getParamOptions: (...args: unknown[]) => mockGetParamOptions(...args),
-    assignTasksToAgents: (...args: unknown[]) => mockAssignTasksToAgents(...args),
     addGenerativeWidget: (...args: unknown[]) => mockAddGenerativeWidget(...args),
   }),
 }));
@@ -228,6 +223,14 @@ vi.mock("~/components/AI/hooks/mcp/useMcpExecutor", () => ({
   useMcpExecutor: () => mockExecuteAgentTool,
 }));
 
+vi.mock("~/components/AI/hooks/bridge/libraryCommands", () => ({
+  handleLibraryCommand: (...args: unknown[]) => mockHandleLibraryCommand(...args),
+}));
+
+vi.mock("~/api/agentSkills.api", () => ({
+  fetchAgentSkill: (...args: unknown[]) => mockFetchAgentSkill(...args),
+}));
+
 vi.mock("~/lib/state/skillsLibrary", () => ({
   useShallowSkillsLibraryStore: (selector: (state: unknown) => unknown) =>
     selector({ getSkillBySlug: mockGetSkillBySlug }),
@@ -241,6 +244,9 @@ vi.mock("~/lib/state/app", () => ({
 
 import { useWorkspaceBridgeCommandHandler } from "~/components/AI/hooks/useWorkspaceBridgeCommandHandler";
 import type { WidgetT } from "~/components/types";
+import { type UserAccess, useAccessStore } from "~/lib/state/access";
+import { useSharedAppStore } from "~/lib/state/sharedApp";
+import { provideWidgetContext } from "~/lib/widgetRowsRegistry";
 import {
   installWidgetsSchemaFixture,
   widgetsSchema,
@@ -250,6 +256,18 @@ import type { DeepPartial } from "../../../mocks";
 describe("useWorkspaceBridgeCommandHandler", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useAccessStore.setState({ access: { user_type: "Admin", sharing: "share" } });
+    useSharedAppStore.setState({ sharedItems: null });
+    mockHandleLibraryCommand.mockImplementation(
+      async (command: { command: string }) => ({
+        ok: true,
+        command: command.command,
+        request_id: null,
+        message: "Library command handled.",
+        data: {},
+      }),
+    );
+    mockFetchAgentSkill.mockResolvedValue(null);
     mockGetSnapshot.mockReturnValue({ generated_at: 123 });
     mockCreateWidget.mockResolvedValue("widget-created");
     mockUpdateWidget.mockResolvedValue(undefined);
@@ -265,9 +283,6 @@ describe("useWorkspaceBridgeCommandHandler", () => {
     mockGetWidgetData.mockResolvedValue([{ items: [{ content: '{"rows": 1}' }] }]);
     mockGetParamOptions.mockResolvedValue([
       { items: [{ content: '{"param": "symbol"}' }] },
-    ]);
-    mockAssignTasksToAgents.mockResolvedValue([
-      { status: "success", message: "Task completed" },
     ]);
     mockManageNavigationBar.mockResolvedValue([
       { status: "success", message: "Added tabs: Charts" },
@@ -286,10 +301,6 @@ describe("useWorkspaceBridgeCommandHandler", () => {
       slug: "equity-research",
       description: "Equity research instructions",
       content: "# Equity research",
-    });
-    mockGetQueryFetchParams.mockResolvedValue({
-      queryUrl: "https://example.com/query",
-      init: { method: "POST" },
     });
     mockGetAppWidget.mockImplementation((widgetId: string) =>
       Array.from(mockBackendNameToWidgetMap.values())
@@ -529,6 +540,64 @@ describe("useWorkspaceBridgeCommandHandler", () => {
         widget: { data: { rows: [{ symbol: "AAPL" }] } },
       },
     });
+  });
+
+  it("gives a plugin card's live context with the card it reads", async () => {
+    mockReadWidget.mockReturnValue({ data: { rows: [{ region: "Africa" }] } });
+    const withdraw = provideWidgetContext("widget-instance-1", async () => ({
+      filter: { Region: "Africa" },
+      row_count: 2,
+    }));
+
+    const { result } = renderHook(() => useWorkspaceBridgeCommandHandler());
+
+    let response: Awaited<ReturnType<typeof result.current>> | undefined;
+    await act(async () => {
+      response = await result.current({
+        command: "read_widget",
+        dashboard_id: "dashboard-1",
+        widget_uuid: "widget-instance-1",
+      });
+    });
+    withdraw();
+
+    expect(response).toMatchObject({
+      ok: true,
+      command: "read_widget",
+      data: {
+        widget: {
+          data: { rows: [{ region: "Africa" }] },
+          widget_context: { filter: { Region: "Africa" }, row_count: 2 },
+        },
+      },
+    });
+  });
+
+  it("reads a plugin card without its context when copilotContext fails", async () => {
+    mockReadWidget.mockReturnValue({ data: { rows: [] } });
+    const withdraw = provideWidgetContext("widget-instance-1", () =>
+      Promise.reject(new Error("copilotContext did not answer in time")),
+    );
+
+    const { result } = renderHook(() => useWorkspaceBridgeCommandHandler());
+
+    let response: Awaited<ReturnType<typeof result.current>> | undefined;
+    await act(async () => {
+      response = await result.current({
+        command: "read_widget",
+        dashboard_id: "dashboard-1",
+        widget_uuid: "widget-instance-1",
+      });
+    });
+    withdraw();
+
+    expect(response).toMatchObject({
+      ok: true,
+      data: { widget: { data: { rows: [] } } },
+    });
+    expect(
+      (response as { data: { widget: Record<string, unknown> } }).data.widget,
+    ).not.toHaveProperty("widget_context");
   });
 
   it("rejects widget_uuid values that do not belong to the requested dashboard", async () => {
@@ -1734,100 +1803,22 @@ describe("useWorkspaceBridgeCommandHandler", () => {
     });
   });
 
-  it("assigns tasks through the existing agent-orchestration hook", async () => {
+  it("does not run assign_tasks_to_agents, which the companion no longer has", async () => {
     const { result } = renderHook(() => useWorkspaceBridgeCommandHandler());
 
     let response: Awaited<ReturnType<typeof result.current>> | undefined;
     await act(async () => {
       response = await result.current({
         command: "assign_tasks_to_agents",
-        task_requests: [
-          {
-            id: "task-1",
-            description: "Review the dashboard",
-            assigned_holder_url: "https://agents.example.com",
-            assigned_agent_id: "agent-1",
-          },
-        ],
-      });
+        task_requests: [{ id: "task-1", description: "Review the dashboard" }],
+      } as unknown as Parameters<typeof result.current>[0]);
     });
 
-    expect(mockAssignTasksToAgents).toHaveBeenCalledWith(
-      [
-        {
-          id: "task-1",
-          description: "Review the dashboard",
-          assigned_holder_url: "https://agents.example.com",
-          assigned_agent_id: "agent-1",
-        },
-      ],
-      expect.any(Function),
-    );
-    expect(response).toMatchObject({
-      ok: true,
-      command: "assign_tasks_to_agents",
-      data: {
-        results: [{ status: "success", message: "Task completed" }],
-      },
-    });
-  });
-
-  it("surfaces streamed agent errors during task assignment", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        'event: copilotStatusUpdate\ndata: {"eventType":"ERROR","message":"Assigned agent failed"}\n\n',
-        {
-          headers: { "content-type": "text/event-stream" },
-        },
-      ),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    mockAssignTasksToAgents.mockImplementation(async (tasks, forwardMessageToAgent) => {
-      try {
-        await forwardMessageToAgent(tasks[0].description, "source-agent", {
-          name: "Agent 1",
-        });
-        return [{ status: "success", message: "Task completed" }];
-      } catch (error) {
-        return [
-          {
-            status: "error",
-            message: error instanceof Error ? error.message : "Assigned agent failed",
-          },
-        ];
-      }
-    });
-
-    const { result } = renderHook(() => useWorkspaceBridgeCommandHandler());
-
-    let response: Awaited<ReturnType<typeof result.current>> | undefined;
-    await act(async () => {
-      response = await result.current({
-        command: "assign_tasks_to_agents",
-        task_requests: [
-          {
-            id: "task-2",
-            description: "Run the delegated task",
-            assigned_holder_url: "https://agents.example.com",
-            assigned_agent_id: "agent-1",
-          },
-        ],
-      });
-    });
-
-    expect(fetchMock).toHaveBeenCalledWith("https://example.com/query", {
-      method: "POST",
-    });
     expect(response).toMatchObject({
       ok: false,
       command: "assign_tasks_to_agents",
-      error: {
-        code: "command_failed",
-        message: "Assigned agent failed",
-      },
+      error: { code: "invalid_request" },
     });
-
-    vi.unstubAllGlobals();
   });
 
   it("returns a bridge error when generative-widget creation fails", async () => {
@@ -2146,5 +2137,179 @@ describe("useWorkspaceBridgeCommandHandler", () => {
         },
       },
     });
+  });
+  const runCommand = async (command: Record<string, unknown>) => {
+    const { result } = renderHook(() => useWorkspaceBridgeCommandHandler());
+    let response: Awaited<ReturnType<typeof result.current>> | undefined;
+    await act(async () => {
+      response = await result.current(command as never);
+    });
+    return response;
+  };
+
+  const setAccess = (access: UserAccess | null) => useAccessStore.setState({ access });
+
+  it("falls back to the agent's skill when the library has no skill of that slug", async () => {
+    mockGetSkillBySlug.mockReturnValue(undefined);
+    mockFetchAgentSkill.mockResolvedValue({
+      slug: "html-report",
+      description: "Write an HTML report",
+      content: "# HTML report",
+    });
+
+    const response = await runCommand({
+      command: "get_skill_content",
+      slug: "html-report",
+    });
+
+    expect(mockFetchAgentSkill).toHaveBeenCalledWith("html-report", undefined);
+    expect(response).toMatchObject({
+      ok: true,
+      data: {
+        skill: {
+          slug: "html-report",
+          description: "Write an HTML report",
+          contentMarkdown: "# HTML report",
+          source: "model_selected",
+        },
+      },
+    });
+  });
+
+  it("reports a skill neither the library nor the agent has", async () => {
+    mockGetSkillBySlug.mockReturnValue(undefined);
+    mockFetchAgentSkill.mockRejectedValue(new Error("offline"));
+
+    const response = await runCommand({ command: "get_skill_content", slug: "nope" });
+
+    expect(response).toMatchObject({ ok: false, error: { code: "command_failed" } });
+  });
+
+  describe("account type", () => {
+    it.each([
+      ["User", { user_type: "User", sharing: "none" } as UserAccess, "User"],
+      ["unknown", null, "unknown"],
+    ])("refuses connections commands to a %s account", async (_label, access, shown) => {
+      setAccess(access);
+
+      for (const command of [
+        "manage_backends",
+        "save_mcp_server",
+        "remove_mcp_servers",
+        "save_skill",
+        "delete_skills",
+        "save_prompt",
+        "delete_prompts",
+      ]) {
+        const response = await runCommand({
+          command,
+          request_id: "req-9",
+          operation: "list",
+        });
+        expect(response).toEqual({
+          ok: false,
+          command,
+          request_id: "req-9",
+          message: `${command} needs an Admin or Developer account. Your account type is ${shown}; add it in the FINOS Workspace UI instead.`,
+          error: {
+            code: "unauthorized",
+            message: `${command} needs an Admin or Developer account. Your account type is ${shown}; add it in the FINOS Workspace UI instead.`,
+          },
+        });
+      }
+      expect(mockHandleLibraryCommand).not.toHaveBeenCalled();
+    });
+
+    it("lets a User run the commands every account can run", async () => {
+      setAccess({ user_type: "User", sharing: "none" });
+
+      const list = await runCommand({ command: "list_skills" });
+      const snapshot = await runCommand({ command: "get_workspace_snapshot" });
+
+      expect(list).toMatchObject({ ok: true, command: "list_skills" });
+      expect(snapshot).toMatchObject({ ok: true, command: "get_workspace_snapshot" });
+    });
+
+    it("hands the library commands of a Developer to the library handler", async () => {
+      setAccess({ user_type: "Developer", sharing: "none" });
+
+      const response = await runCommand({ command: "save_skill", slug: "a-skill" });
+
+      expect(mockHandleLibraryCommand).toHaveBeenCalledWith(
+        { command: "save_skill", slug: "a-skill" },
+        { signal: undefined },
+      );
+      expect(response).toMatchObject({ ok: true, command: "save_skill" });
+    });
+  });
+
+  describe("organization backends", () => {
+    beforeEach(() => {
+      const deleteApiSource = vi.fn();
+      mockGetApiSourceById.mockReturnValue({
+        id: "org-backend",
+        name: "Org Backend",
+        url: "https://org.example.com",
+        isEntityBackend: true,
+      });
+      mockBackendConnectorState.mockReturnValue({
+        getApiSourceById: mockGetApiSourceById,
+        apiSources: [],
+        deleteApiSource,
+      });
+    });
+
+    it.each([
+      "update",
+      "remove",
+    ])("refuses to %s an organization backend", async (operation) => {
+      const response = await runCommand({
+        command: "manage_backends",
+        operation,
+        backend_id: "org-backend",
+        name: "Renamed",
+      });
+
+      expect(response).toMatchObject({
+        ok: false,
+        error: { code: "unauthorized" },
+      });
+      expect(response?.message).toContain("Org Backend");
+      expect(
+        mockBackendConnectorState().deleteApiSource as ReturnType<typeof vi.fn>,
+      ).not.toHaveBeenCalled();
+    });
+  });
+
+  it("refuses to create a dashboard with the id of a dashboard shared with the user", async () => {
+    useSharedAppStore.setState({
+      sharedItems: {
+        "shared-dash": {
+          index: "shared-dash",
+          children: [],
+          data: { name: "Shared", widgets: [], groups: [] },
+        },
+      },
+    });
+
+    const response = await runCommand({
+      command: "manage_dashboard",
+      operation: "create",
+      name: "Mine",
+      dashboard_id: "shared-dash",
+    });
+
+    expect(response).toMatchObject({ ok: false, error: { code: "invalid_request" } });
+    expect(mockCreateDashboard).not.toHaveBeenCalled();
+  });
+
+  it("leaves shared saved apps out of manage_apps for an account that cannot receive shares", async () => {
+    setAccess({ user_type: "Developer", sharing: "none" });
+
+    const response = await runCommand({ command: "manage_apps", operation: "list" });
+
+    const { apps } = response?.data as { apps: { name: string }[] };
+    expect(apps.map((app) => app.name)).toContain("My Saved App");
+    expect(apps.map((app) => app.name)).not.toContain("Teammate Saved App");
   });
 });

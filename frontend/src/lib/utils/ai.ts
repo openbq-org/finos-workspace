@@ -37,17 +37,6 @@ export const getParamOptionsInputArguments = z.object({
   param_options_queries: z.array(paramOptionQuery),
 });
 
-const taskRequestsSchema = z.object({
-  id: z.string(),
-  description: z.string(),
-  assigned_holder_url: z.string(),
-  assigned_agent_id: z.string(),
-});
-
-export const assignTasksToAgentInputArguments = z.object({
-  task_requests: z.array(taskRequestsSchema),
-});
-
 export const addGenerativeWidgetInputArguments = z.object({
   widget_type: z.enum(["note", "html"]),
   data: z.string(),
@@ -79,7 +68,6 @@ export const AVAILABLE_FUNCTIONS = [
   "add_widget_to_dashboard",
   "add_generative_widget",
   "update_widget_in_dashboard",
-  "assign_tasks_to_agents",
   "execute_agent_tool",
   "manage_navigation_bar",
   "get_skill_content",
@@ -128,12 +116,6 @@ export const functionCallSchema = z
       if (func === "update_widget_in_dashboard") {
         return true;
       }
-      if (
-        func === "assign_tasks_to_agents" &&
-        assignTasksToAgentInputArguments.safeParse(inputArgs).success
-      ) {
-        return true;
-      }
       if (func === "execute_agent_tool") {
         return (
           inputArgs &&
@@ -169,10 +151,6 @@ export type GetWidgetDataInputArgumentsT = z.infer<typeof getWidgetDataInputArgu
 export type GetParamOptionsInputArgumentsT = z.infer<
   typeof getParamOptionsInputArguments
 >;
-export type AssignTasksToAgentInputArgumentsT = z.infer<
-  typeof assignTasksToAgentInputArguments
->;
-export type TaskRequest = z.infer<typeof taskRequestsSchema>;
 export type AddGenerativeWidgetInputArgumentsT = z.infer<
   typeof addGenerativeWidgetInputArguments
 >;
@@ -206,7 +184,6 @@ type CopilotFunctionCallArgumentsT = {
 
 type ExtraState = {
   copilot_function_call_arguments?: CopilotFunctionCallArgumentsT;
-  expect_direct_response?: boolean;
 };
 
 type MCPToolInputArgumentsT = {
@@ -229,7 +206,6 @@ type InputArgumentsT = Partial<
   GetWidgetDataInputArgumentsT &
     GetParamOptionsInputArgumentsT &
     MCPToolInputArgumentsT &
-    AssignTasksToAgentInputArgumentsT &
     ManageNavigationBarInputArgumentsT &
     AddGenerativeWidgetInputArgumentsT &
     GetSkillContentInputArgumentsT &

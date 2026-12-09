@@ -1,10 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { getWorkspaceMcpEndpoint } from "~/api/workspaceBridge.api";
-import {
-  type ConnectionStatus,
-  ConnectionStatusDot,
-} from "~/components/ds/atoms/ConnectionStatusDot";
+import { ConnectionStatusDot } from "~/components/ds/atoms/ConnectionStatusDot";
 import { Input } from "~/components/ds/atoms/Input";
 import { Switch } from "~/components/ds/atoms/Switch";
 import { BaseDialog } from "~/components/ds/dialogs/BaseDialog";
@@ -18,6 +15,7 @@ import SettingsMenu from "~/components/ds/molecules/SettingsMenu";
 import { docsUrl } from "~/lib/docsUrl";
 import { useShallowWorkspaceBridgeStore } from "~/lib/state/workspaceBridge";
 import { McpActiveTokens } from "./McpActiveTokens";
+import { workspaceBridgeStatusView } from "./workspaceBridgeStatusView";
 
 const docsHref = docsUrl("agents/workspace-mcp-overview");
 
@@ -44,28 +42,10 @@ export const McpCompanionModal = memo(() => {
     previousStatusRef.current = status;
   }, [status]);
 
-  const view = useMemo(() => {
-    const isConnected = status === "connected";
-    const isConnecting = status === "attempting" || status === "reconnecting";
-    const isDropped = status === "disabled" && lastError !== null;
-
-    let dotStatus: ConnectionStatus = "disconnected";
-    let statusLabel = "Not connected";
-    if (isConnected) {
-      dotStatus = "connected";
-      statusLabel = "Connected";
-    } else if (status === "attempting") {
-      dotStatus = "connecting";
-      statusLabel = "Connecting…";
-    } else if (status === "reconnecting") {
-      dotStatus = "connecting";
-      statusLabel = "Reconnecting…";
-    } else if (isDropped) {
-      dotStatus = "error";
-    }
-
-    return { isConnected, isConnecting, isDropped, dotStatus, statusLabel };
-  }, [status, lastError]);
+  const view = useMemo(
+    () => workspaceBridgeStatusView(status, lastError),
+    [status, lastError],
+  );
 
   const handleToggle = useCallback(
     (next: boolean) => {

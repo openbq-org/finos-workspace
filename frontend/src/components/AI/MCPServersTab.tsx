@@ -7,6 +7,7 @@ import {
   type ConnectionStatus,
   ConnectionStatusDot,
 } from "~/components/ds/atoms/ConnectionStatusDot";
+import { Tag } from "~/components/ds/atoms/Tag";
 import {
   LibraryItem,
   LibraryRow,
@@ -29,8 +30,19 @@ import {
   PENDING_CONNECTION_STATES,
   useShallowMcpToolsStore,
 } from "~/lib/state/mcpTools";
+import {
+  useWorkspaceToolsServer,
+  type WorkspaceToolsServer,
+} from "~/lib/state/workspaceTools";
 import { cn } from "~/lib/utils";
 import { ToolDescriptionMarkdown } from "./McpToolsDropdown";
+import {
+  searchWorkspaceTools,
+  WORKSPACE_TOOLS_NAME,
+  WorkspaceToolsFeatures,
+  type WorkspaceToolsSearch,
+} from "./mcpFeatures/WorkspaceToolsFeatures";
+import { useWorkspaceToolsSkills } from "./mcpFeatures/WorkspaceToolsSkillList";
 
 function isPendingConnectionState(state: string): boolean {
   return (PENDING_CONNECTION_STATES as readonly string[]).includes(state);
@@ -58,6 +70,12 @@ export function MCPServersTab() {
   );
   const removeServer = useShallowMcpToolsStore((s) => s.removeServer);
   const mayAdd = useShallowAccessStore((s) => canAddConnections(s.access));
+  const workspaceServer = useWorkspaceToolsServer();
+  const workspaceSkills = useWorkspaceToolsSkills();
+  const workspaceSearch = useMemo(
+    () => searchWorkspaceTools(debouncedSearch, workspaceServer.tools, workspaceSkills),
+    [debouncedSearch, workspaceServer.tools, workspaceSkills],
+  );
 
   const handleModalClose = useCallback(() => {
     dispatch({ addServerOpen: false, editServerId: null });
@@ -127,24 +145,7 @@ export function MCPServersTab() {
           )}
         </TabPageToolbar>
 
-        {servers.length === 0 ? (
-          <TabPageEmptyState
-            title="No MCP Server added"
-            description="You haven't added any MCP Server yet."
-            action={
-              mayAdd && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  className="mt-2"
-                  onClick={() => dispatch({ addServerOpen: true })}
-                >
-                  Add your first MCP Server
-                </Button>
-              )
-            }
-          />
-        ) : filteredServers.length === 0 && debouncedSearch ? (
+        {filteredServers.length === 0 && debouncedSearch && !workspaceSearch.matches ? (
           <SearchResultsNotFound
             extraClassName="rounded-lg bg-general-bg-primary p-12 h-[200px]"
             icon={true}
@@ -153,6 +154,14 @@ export function MCPServersTab() {
           <div>
             <hr className="mt-2 border-surface-divider" />
             <div className="flex flex-col">
+              {workspaceSearch.matches && (
+                <WorkspaceToolsServerCard
+                  server={workspaceServer}
+                  search={workspaceSearch}
+                  hasSkills={workspaceSkills.length > 0}
+                  searchTerm={debouncedSearch}
+                />
+              )}
               {filteredServers.map((server) => (
                 <MCPServerCard
                   key={server.id}
@@ -171,6 +180,26 @@ export function MCPServersTab() {
             </div>
           </div>
         )}
+        {servers.length === 0 && !debouncedSearch && (
+          <div className="mt-2">
+            <TabPageEmptyState
+              title="No MCP Server added"
+              description="You haven't added any MCP Server yet."
+              action={
+                mayAdd && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="mt-2"
+                    onClick={() => dispatch({ addServerOpen: true })}
+                  >
+                    Add your first MCP Server
+                  </Button>
+                )
+              }
+            />
+          </div>
+        )}
       </TabPageLayout>
       <ManageMcpServer
         open={state.addServerOpen || !!state.editServerId}
@@ -180,6 +209,64 @@ export function MCPServersTab() {
     </>
   );
 }
+
+type WorkspaceToolsServerCardProps = {
+  server: WorkspaceToolsServer;
+  search: WorkspaceToolsSearch;
+  hasSkills: boolean;
+  searchTerm: string;
+};
+
+const WORKSPACE_TOOLS_DOT: Record<WorkspaceToolsServer["status"], ConnectionStatus> = {
+  success: "connected",
+  pending: "pending",
+  error: "error",
+};
+
+const WorkspaceToolsServerCard = memo((props: WorkspaceToolsServerCardProps) => {
+  const { server, search, hasSkills, searchTerm } = props;
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [userClosed, setUserClosed] = useState(false);
+
+  useEffect(() => {
+    if (!searchTerm && userClosed) setUserClosed(false);
+    if (searchTerm && !userClosed) setIsExpanded(true);
+  }, [searchTerm, userClosed]);
+
+  const count = search.term
+    ? search.tools.length + search.skills.length
+    : server.tools.length;
+
+  return (
+    <LibraryRow>
+      <LibrarySection
+        title={WORKSPACE_TOOLS_NAME}
+        count={count}
+        description={
+          <Tooltip message="Built into the workspace: always connected">
+            <Tag color="grey">Default</Tag>
+          </Tooltip>
+        }
+        open={isExpanded && !userClosed}
+        onOpenChange={() =>
+          setIsExpanded((prev) => {
+            setUserClosed(prev);
+            return !prev;
+          })
+        }
+        rightSection={
+          <ConnectionStatusDot
+            status={WORKSPACE_TOOLS_DOT[server.status]}
+            label={server.status === "pending" ? "Loading tools…" : undefined}
+            size="md"
+          />
+        }
+      >
+        <WorkspaceToolsFeatures server={server} search={search} hasSkills={hasSkills} />
+      </LibrarySection>
+    </LibraryRow>
+  );
+});
 
 type McpServerCardProps = {
   server: McpServer;
@@ -306,6 +393,13 @@ const MCPServerCard = memo((props: McpServerCardProps) => {
       <LibrarySection
         title={server.name}
         count={toolCount}
+        description={
+          server.isDefault && (
+            <Tooltip message="Set up by your deployment for every user">
+              <Tag color="grey">Default</Tag>
+            </Tooltip>
+          )
+        }
         open={isExpanded && !userClosed}
         onOpenChange={() =>
           canExpand &&
@@ -317,24 +411,26 @@ const MCPServerCard = memo((props: McpServerCardProps) => {
         disabled={!canExpand}
         rightSection={
           <div className="flex items-center gap-3">
-            <div className="group-hover:opacity-100 opacity-0 flex items-center gap-1 transition-opacity duration-200">
-              <Tooltip message="Edit">
-                <button
-                  className="ws-small-navbar-btn rounded flex items-center justify-center size-5"
-                  onClick={handleEdit}
-                >
-                  <Icon id="pencil-02" className="size-3.5" />
-                </button>
-              </Tooltip>
-              <Tooltip message="Delete">
-                <button
-                  className="ws-small-navbar-btn rounded flex items-center justify-center size-5"
-                  onClick={handleDelete}
-                >
-                  <Icon id="trash-04" className="size-3.5" />
-                </button>
-              </Tooltip>
-            </div>
+            {!server.isDefault && (
+              <div className="group-hover:opacity-100 opacity-0 flex items-center gap-1 transition-opacity duration-200">
+                <Tooltip message="Edit">
+                  <button
+                    className="ws-small-navbar-btn rounded flex items-center justify-center size-5"
+                    onClick={handleEdit}
+                  >
+                    <Icon id="pencil-02" className="size-3.5" />
+                  </button>
+                </Tooltip>
+                <Tooltip message="Delete">
+                  <button
+                    className="ws-small-navbar-btn rounded flex items-center justify-center size-5"
+                    onClick={handleDelete}
+                  >
+                    <Icon id="trash-04" className="size-3.5" />
+                  </button>
+                </Tooltip>
+              </div>
+            )}
             <ConnectionStatusDot status={dotStatus} label={statusLabel} size="md" />
             <Button onClick={handleToggleConnection} variant="secondary" size="xs">
               {isConnected ? "Disconnect" : "Connect"}

@@ -161,6 +161,60 @@ describe("bridge integration — 5 PoC workspace commands", () => {
   });
 });
 
+describe("bridge integration — library commands", () => {
+  test("save_mcp_server reaches the tab with its headers and returns the server", async () => {
+    mock.on("save_mcp_server", (cmd) => ({
+      ok: true,
+      data: {
+        server: { id: "srv-1", name: cmd.payload.name, header_names: ["Authorization"], origin: "user" },
+        change: "added",
+      },
+    }));
+    const { result } = await executeBridgeCommand(
+      manager,
+      {
+        command: "save_mcp_server",
+        server_id: null,
+        name: "my-backend",
+        url: "http://localhost:8000/mcp",
+        headers: [{ key: "Authorization", value: "Bearer x" }],
+        enabled: null,
+      },
+      { sessionId: manager.getFirstConnectedSessionId()! },
+    );
+    expect(result?.ok).toBe(true);
+    const sent = mock.receivedCommands.at(-1)?.payload;
+    expect(sent).toMatchObject({ command: "save_mcp_server", headers: [{ key: "Authorization", value: "Bearer x" }] });
+    expect((result?.data as { change: string }).change).toBe("added");
+  });
+
+  test("call_mcp_tool goes to the tab as execute_agent_tool", async () => {
+    mock.on("execute_agent_tool", (cmd) => ({ ok: true, data: { echoed: cmd.payload.parameters } }));
+    const { result } = await executeBridgeCommand(
+      manager,
+      { command: "execute_agent_tool", server_id: "srv-1", tool_name: "forecast", parameters: { city: "Paris" } },
+      { sessionId: manager.getFirstConnectedSessionId()! },
+    );
+    expect(result?.ok).toBe(true);
+    expect((result?.data as { echoed: unknown }).echoed).toEqual({ city: "Paris" });
+  });
+
+  test("a refusal for the account type comes back as an unauthorized error", async () => {
+    const message =
+      "delete_skills needs an Admin or Developer account. Your account type is User; add it in the FINOS Workspace UI instead.";
+    mock.on("delete_skills", () => ({ ok: false, message, error: { code: "unauthorized", message, retryable: false } }));
+    const { content, result } = await executeBridgeCommand(
+      manager,
+      { command: "delete_skills", slugs: ["my-skill"] },
+      { sessionId: manager.getFirstConnectedSessionId()! },
+    );
+    expect(result?.ok).toBe(false);
+    const parsed = JSON.parse(content[0].text) as { error: { code: string; message: string } };
+    expect(parsed.error.code).toBe("unauthorized");
+    expect(parsed.error.message).toContain("Admin or Developer");
+  });
+});
+
 describe("bridge state — session lifecycle", () => {
   test("session_context_changed updates tracked context", async () => {
     mock.sendRaw({

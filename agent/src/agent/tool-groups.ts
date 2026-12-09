@@ -44,14 +44,55 @@ const DASHBOARD_NOTES =
   "manage_navigation_bar creates or edits tabs: operation 'create'/'add_tabs'/'remove_tabs' with tabs:[{name}], or 'rename_tabs' with rename_map:{oldId:newName}. " +
   "For enum/dropdown/dynamic parameters call get_params_options when needed and pass exact option values, not display labels; for plain string parameters keep the user's literal value and casing unless the schema or options prove otherwise. Omit optional IDs you have no concrete value for.";
 
-const WORKSPACE_NOTES =
-  "These are the FINOS Workspace's own tools; each runs in the user's browser, as the user. Use the ones that change something only when the user asks to modify the dashboard or a widget's configuration; a parameter-level imperative like 'update/set/change <param> to <value>' counts even when the word 'widget' or 'dashboard' is absent: update the visible widgets exposing that parameter, or only the named widget when the user names one. " +
-  "Read each tool's description first. Identify target widgets from the lists of widgets in this prompt (use their widget_uuid) or from the snapshot, and update only widgets that actually expose the parameter. " +
-  "For a plugin widget, send only the requested settings in update_widget's ui_args.config. Omitted settings keep their saved overrides. Reset an override only when the user explicitly asks. " +
-  "create_widget adds a catalog widget to a dashboard by its origin and widget_id (from the lists, search_widgets or list_available_widgets; get_widget_schema says its parameters). add_generative_widget creates inline note/html content. manage_navigation_bar creates or edits tabs. " +
-  "For enum/dropdown/dynamic parameters call get_params_options and pass exact option values, not display labels; for plain string parameters keep the user's literal value and casing unless the schema or options prove otherwise. Omit optional IDs you have no concrete value for. " +
-  "A widget tagged [iframe] is changed like any other: update_widget hands the new parameters to its page (see WIDGETS). " +
-  "A result says ok: false and why when a call did not work: read it, fix the call or say that it cannot be done, and never say that something changed unless a result says it did.";
+const WORKSPACE_NOTE_PARTS: readonly { tool?: string; note: string }[] = [
+  {
+    note:
+      "These are the FINOS Workspace's own tools; each runs in the user's browser, as the user. Use the ones that change something only when the user asks to modify the dashboard or a widget's configuration; a parameter-level imperative like 'update/set/change <param> to <value>' counts even when the word 'widget' or 'dashboard' is absent: update the visible widgets exposing that parameter, or only the named widget when the user names one.",
+  },
+  {
+    note:
+      "Read each tool's description first. Identify target widgets from the lists of widgets in this prompt (use their widget_uuid) or from the snapshot, and update only widgets that actually expose the parameter.",
+  },
+  {
+    tool: "update_widget",
+    note:
+      "For a plugin widget, send only the requested settings in update_widget's ui_args.config. Omitted settings keep their saved overrides. Reset an override only when the user explicitly asks.",
+  },
+  {
+    tool: "create_widget",
+    note:
+      "create_widget adds a catalog widget to a dashboard by its origin and widget_id (from the lists, search_widgets or list_available_widgets; get_widget_schema says its parameters).",
+  },
+  { tool: "add_generative_widget", note: "add_generative_widget creates inline note/html content." },
+  { tool: "manage_navigation_bar", note: "manage_navigation_bar creates or edits tabs." },
+  {
+    tool: "get_params_options",
+    note:
+      "For enum/dropdown/dynamic parameters call get_params_options and pass exact option values, not display labels; for plain string parameters keep the user's literal value and casing unless the schema or options prove otherwise.",
+  },
+  { note: "Omit optional IDs you have no concrete value for." },
+  {
+    tool: "update_widget",
+    note: "A widget tagged [iframe] is changed like any other: update_widget hands the new parameters to its page (see WIDGETS).",
+  },
+  {
+    note:
+      "A result says ok: false and why when a call did not work: read it, fix the call or say that it cannot be done, and never say that something changed unless a result says it did.",
+  },
+];
+
+const WORKSPACE_SUMMARY =
+  "look at and change the user's FINOS Workspace: find and add widgets, update a widget's parameters, edit tabs, navigate";
+
+function describeWorkspaceGroup(tools: readonly string[]): { summary: string; notes: string } {
+  const offered = (canonical: string) => tools.some((name) => endsWithCanonical(name, canonical));
+  return {
+    summary: WORKSPACE_SUMMARY,
+    notes: WORKSPACE_NOTE_PARTS.filter((part) => part.tool === undefined || offered(part.tool))
+      .map((part) => part.note)
+      .join(" "),
+  };
+}
 
 const APPS_NOTES =
   "- create_app assembles connected widgets into a multi-tab dashboard app the user can open or save. Call search_widgets first and pass each widget's (origin, widget_id) with grid x/y/w/h.";
@@ -61,7 +102,7 @@ const RENDER_NOTES =
   "- create_table_from_text extracts queryable rows from pasted prose. Set `render: false` when a plugin will display the extracted table, then pass its returned table name to the component. Give already structured rows directly to the chosen component.";
 
 const COMPONENT_NOTES =
-  "- show_plugin_artifact shows a plugin's component (the `component` list in the tool says which, what each is for, and the data each takes) in the chat, filled with data you have. Give `data` as the component's schema says. For rows you loaded, use `sql` or `from_table_id` with `rows_key` instead of copying them. The user can add the card to a dashboard as a widget; set `add_to_dashboard` when the user asks for it on the dashboard, and it is placed on the current dashboard too. Prefer a component over an HTML drawing whenever one fits. Call it once per component shown, then go to the final answer and do not repeat the data.";
+  "- show_plugin_artifact shows a plugin's component (the `component` list in the tool says which and what each is for) in the chat, filled with data you have. First call get_component_schema for the one component you will use, then give `data` as its schema says. For rows you loaded, use `sql` or `from_table_id` with `rows_key` instead of copying them. The user can add the card to a dashboard as a widget; set `add_to_dashboard` when the user asks for it on the dashboard, and it is placed on the current dashboard too. Prefer a component over an HTML drawing whenever one fits. Call it once per component shown, then go to the final answer and do not repeat the data.";
 
 const PLANNING_NOTES =
   "- _llm_think: show a short plan before a multi-step workflow: `summary` is one concise sentence, the step-by-step plan goes only in `plan`. One workflow-level plan, not repeated planning between routine tool calls. Do not name tools, ids or tables in it.\n" +
@@ -108,21 +149,21 @@ function describeWebGroup(tools: readonly string[]): { summary: string; notes: s
 }
 
 const MAX_LISTED_COMPONENTS = 12;
-const MAX_COMPONENT_CHARS = 140;
+const MAX_COMPONENT_NAME_CHARS = 60;
 
+// The group is loaded whenever the request has components, so show_plugin_artifact
+// is in the tool list and its `component` field says what each one is for. The
+// summary names them only, so each description is sent once per step, not twice.
 function describeComponentsGroup(
   _tools: readonly string[],
   components: readonly PluginArtifactEntry[],
 ): { summary: string; notes: string } {
   const listed = components
     .slice(0, MAX_LISTED_COMPONENTS)
-    .map((c) => {
-      const text = `${c.name}: ${c.description}`;
-      return text.length > MAX_COMPONENT_CHARS ? `${text.slice(0, MAX_COMPONENT_CHARS - 1)}…` : text;
-    })
-    .join(" | ");
+    .map((c) => (c.name.length > MAX_COMPONENT_NAME_CHARS ? `${c.name.slice(0, MAX_COMPONENT_NAME_CHARS - 1)}…` : c.name))
+    .join(", ");
   const remaining = components.length - MAX_LISTED_COMPONENTS;
-  const more = remaining > 0 ? ` | ${remaining} more available in this group` : "";
+  const more = remaining > 0 ? `, and ${remaining} more` : "";
   return {
     summary: `show one of the user's plugin components in the chat, filled with your data (the user can add it to a dashboard): ${listed}${more}`,
     notes: COMPONENT_NOTES,
@@ -160,14 +201,14 @@ export const STATIC_GROUPS: readonly StaticGroup[] = [
       "add_generative_widget",
       "manage_navigation_bar",
       "get_params_options",
-      "assign_tasks_to_agents",
     ],
   },
   {
     id: "workspace",
-    summary: "look at and change the user's FINOS Workspace: find and add widgets, update a widget's parameters, edit tabs, navigate",
-    notes: WORKSPACE_NOTES,
+    summary: WORKSPACE_SUMMARY,
+    notes: "",
     names: [],
+    describe: describeWorkspaceGroup,
     mcp: true,
     server: WORKSPACE_SERVER_ID,
     always: true,
@@ -188,7 +229,7 @@ export const STATIC_GROUPS: readonly StaticGroup[] = [
     id: "components",
     summary: "show a plugin component in the chat, filled with your data",
     notes: COMPONENT_NOTES,
-    names: ["show_plugin_artifact"],
+    names: ["show_plugin_artifact", "get_component_schema"],
     describe: describeComponentsGroup,
   },
   {

@@ -16,6 +16,7 @@ from api import base, crud, database, models, schemas, source_proxy
 from api.auth_helpers import CustomRow
 from api.widget_plugins import service as widget_plugin_service
 from utilities.config import settings
+from workspace_mcp.server.access import WORKSPACE_TOOLS_SERVER_URL
 
 EXCEPTION_401 = HTTPException(
     status.HTTP_401_UNAUTHORIZED,
@@ -54,8 +55,9 @@ async def get_mcp_servers(db: AsyncSession, user: models.User) -> schemas.MCPSer
             stored = row.servers or []
             headers = row.headers or {}
     has = {schemas.normalize_mcp_url(server["url"]) for server in stored}
+    default_urls = {schemas.normalize_mcp_url(server.url) for server in settings.DEFAULT_MCP_SERVERS}
     defaults = [
-        schemas.MCPServer(id=server.id, name=server.name, url=server.url, enabled=True)
+        schemas.MCPServer(id=server.id, name=server.name, url=server.url, enabled=True, is_default=True)
         for server in settings.DEFAULT_MCP_SERVERS
         if schemas.normalize_mcp_url(server.url) not in has
     ]
@@ -63,6 +65,7 @@ async def get_mcp_servers(db: AsyncSession, user: models.User) -> schemas.MCPSer
         {
             **server,
             **schemas.mcp_header_flags(headers.get(schemas.normalize_mcp_url(server["url"]))),
+            "is_default": schemas.normalize_mcp_url(server["url"]) in default_urls,
         }
         for server in stored
     ]
@@ -85,12 +88,18 @@ def merge_mcp_server_headers(
     return merged
 
 
+async def lock_mcp_servers(db: AsyncSession, user_uuid: UUID) -> None:
+    await db.execute(select(models.User.uuid).where(models.User.uuid == user_uuid).with_for_update())
+
+
 async def save_mcp_servers(db: AsyncSession, user_uuid: UUID, servers: list[schemas.MCPServer]) -> None:
+    await lock_mcp_servers(db, user_uuid)
     row = (
         await db.execute(
             select(models.MCPServers.uuid, models.MCPServers.headers)
             .where(models.MCPServers.user_uuid == user_uuid)
             .limit(1)
+            .with_for_update()
         )
     ).first()
     values = {
@@ -896,6 +905,16 @@ async def _live_roles(db: AsyncSession, entity_uuid: UUID, names: list[str]) -> 
     return {row.name: row.uuid for row in rows}
 
 
+async def grant_workspace_tools(db: AsyncSession, role_uuid: UUID) -> None:
+    await db.execute(
+        insert(models.RoleMcpAccess).values(
+            role_uuid=role_uuid,
+            server_url=WORKSPACE_TOOLS_SERVER_URL,
+            tool_name=schemas.ALL_MCP_TOOLS,
+        )
+    )
+
+
 async def create_default_roles(db: AsyncSession, entity_uuid: UUID) -> dict[str, UUID]:
     roles = await _live_roles(db, entity_uuid, list(DEFAULT_ROLES))
     for name, role_settings in DEFAULT_ROLES.items():
@@ -922,6 +941,7 @@ async def create_default_roles(db: AsyncSession, entity_uuid: UUID) -> dict[str,
                         tool_name=schemas.ALL_MCP_TOOLS,
                     )
                 )
+            await grant_workspace_tools(db, roles[name])
     return roles
 
 

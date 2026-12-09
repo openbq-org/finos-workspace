@@ -400,10 +400,10 @@ export const useBackendConnectorStore = createWithEqualityFn<BackendConnectorSto
           const sourceId = source.sourceId || source.id;
 
           try {
-            if (sourceId) useMcpToolsStore.getState().removeSourceServer(sourceId);
-
             if (!sourceId) return false;
-            await deleteApiSource(sourceId);
+            const { status } = await deleteApiSource(sourceId);
+            if (status < 200 || status >= 300) return false;
+            useMcpToolsStore.getState().removeSourceServer(sourceId);
             get().removeApiSource(sourceId);
             if (notify) showNotification(notify);
           } catch (error) {

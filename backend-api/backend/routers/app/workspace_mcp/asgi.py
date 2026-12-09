@@ -9,6 +9,7 @@ from fastmcp.server.middleware import Middleware, MiddlewareContext
 from api import database
 from workspace_mcp.server import create_mcp_server
 
+from .access import WorkspaceAccessMiddleware
 from .auth import hash_workspace_mcp_token, validate_workspace_mcp_token
 from .bridge_state import WorkspaceMCPBridgeState
 from .context import reset_current_user_uuid, set_current_user_uuid
@@ -50,6 +51,7 @@ class WorkspaceMCPUserMiddleware(Middleware):
 def create_workspace_mcp_server(auth: TokenVerifier | None = None):
     server = create_mcp_server(WorkspaceMCPBridgeState(bridge_manager), auth=auth)
     server.add_middleware(WorkspaceMCPUserMiddleware())
+    server.add_middleware(WorkspaceAccessMiddleware())
     return server
 
 

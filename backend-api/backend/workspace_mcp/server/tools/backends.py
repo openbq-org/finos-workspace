@@ -17,6 +17,7 @@ from workspace_mcp.server._helpers import (
     invalid_request,
     literal_values,
 )
+from workspace_mcp.server.access import tool_options
 
 
 def register(server: FastMCP, run: CommandRunner) -> None:
@@ -31,7 +32,8 @@ def register(server: FastMCP, run: CommandRunner) -> None:
             "To author or debug a custom backend's widgets.json or apps.json, read the "
             "workspace://app-builder/index resource; it links the specs, minimal "
             "working examples, and validation/common-errors.",
-        )
+        ),
+        **tool_options("manage_backends"),
     )
     async def manage_backends(  # noqa: PLR0913, PLR0917
         operation: Annotated[BackendsOperation, Field(description="What to do with the backends.")],
@@ -128,7 +130,8 @@ def register(server: FastMCP, run: CommandRunner) -> None:
             "subsequent dashboard-targeting tools.",
             "Apps are defined by the apps.json a backend serves; to author one, read the "
             "workspace://app-builder/index resource.",
-        )
+        ),
+        **tool_options("manage_apps"),
     )
     async def manage_apps(
         operation: Annotated[AppsOperation, Field(description="What to do with the apps.")],

@@ -116,6 +116,10 @@ export interface TagDescription {
   description: string;
 }
 
+export function openApiPathOf(path: string): string {
+  return path.replace(/:(\w+)/g, "{$1}");
+}
+
 /** Builds the OpenAPI document that describes the routes that the agent serves. */
 export function buildOpenApiDocument(
   definitions: RouteDefinition[],
@@ -171,9 +175,10 @@ export function buildOpenApiDocument(
 
     if (definition.secured) operation.security = [{ bearerAuth: [] }];
 
-    const path = paths[definition.path] ?? {};
+    const openApiPath = openApiPathOf(definition.path);
+    const path = paths[openApiPath] ?? {};
     path[definition.method.toLowerCase()] = operation;
-    paths[definition.path] = path;
+    paths[openApiPath] = path;
   }
 
   return {

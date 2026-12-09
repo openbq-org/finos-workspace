@@ -30,6 +30,7 @@ function ask(opts: {
   model: ReturnType<typeof makeMockLlm>;
   chat: string;
   tools?: AgentTool[];
+  workspaceToolsOff?: boolean;
 }): Promise<SSEEvent[]> {
   return collectGenerator(
     runAgentLoop({
@@ -40,6 +41,7 @@ function ask(opts: {
       workspaceState: null,
       promptSuggestionsEnabled: false,
       conversationId: opts.chat,
+      workspaceToolsOff: opts.workspaceToolsOff,
     }),
   );
 }
@@ -105,6 +107,21 @@ describe("the model is given the FINOS Workspace's tools", () => {
     await ask({ messages: [{ role: "human", content: "set the symbol to MSFT" }], model: spy.model, chat: "wt-native", tools: [] });
 
     expect(JSON.stringify(spy.calls[0].messages)).toContain("update_widget_in_dashboard");
+  });
+
+  it("and none of the agent's own function calls when the user switched every one of them off", async () => {
+    const spy = makeSpyMockLlm(llmEmitsText("ok"));
+    await ask({
+      messages: [{ role: "human", content: "set the symbol to MSFT" }],
+      model: spy.model,
+      chat: "wt-switched-off",
+      tools: [],
+      workspaceToolsOff: true,
+    });
+
+    expect(JSON.stringify(spy.calls[0].messages)).not.toContain("update_widget_in_dashboard");
+    expect(toolNamesOf(spy.calls[0].tools)).not.toContain("update_widget_in_dashboard");
+    expect(toolNamesOf(spy.calls[0].tools)).not.toContain("add_widget_to_dashboard");
   });
 
   it("only the one that reads a widget while the user does not let the agent change the FINOS Workspace", async () => {

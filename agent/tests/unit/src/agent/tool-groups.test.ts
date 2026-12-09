@@ -132,6 +132,15 @@ describe("the group of the FINOS Workspace's own tools", () => {
     expect(loaded.size).toBe(0);
   });
 
+  it("has instructions only for the tools the request has", () => {
+    const notes = renderToolNotes(catalogOf([workspace("manage_dashboard")]), new Set());
+    expect(notes).toContain("never say that something changed unless a result says it did");
+    expect(notes).not.toContain("update_widget");
+    expect(notes).not.toContain("create_widget");
+    expect(notes).not.toContain("get_params_options");
+    expect(notes).not.toContain("manage_navigation_bar");
+  });
+
   it("is no group when the request has none of the FINOS Workspace's tools but the one that reads a widget", () => {
     expect(catalogOf([workspace("get_widget_data")]).groups.find((g) => g.id === "workspace")).toBeUndefined();
   });
@@ -194,25 +203,32 @@ describe("the components group", () => {
     data_schema: { type: "object" },
   });
 
-  it("names each component the user has, so the model can match one to the question", () => {
+  it("names each component the user has, without repeating the descriptions the tool carries", () => {
     const c = buildToolCatalog(["show_plugin_artifact"], [], [
       component("Plotly chart", "A chart of a few series over categories or time."),
       component("Funnel", "Pipeline stages with a count for each."),
     ]);
     const group = c.groups.find((g) => g.id === "components");
-    expect(group?.summary).toContain("Plotly chart: A chart of a few series");
-    expect(group?.summary).toContain("Funnel: Pipeline stages with a count for each.");
-    expect(renderToolCatalog(c, new Set())).toContain("Funnel: Pipeline stages");
+    expect(group?.summary).toContain("Plotly chart, Funnel");
+    expect(group?.summary).not.toContain("Pipeline stages");
+    expect(renderToolCatalog(c, new Set())).toContain("Plotly chart, Funnel");
   });
 
-  it("lists at most twelve, each cut short", () => {
-    const many = Array.from({ length: 20 }, (_, i) => component(`C${i}`, "x".repeat(500)));
+  it("lists at most twelve names, each cut short", () => {
+    const many = Array.from({ length: 20 }, (_, i) => component(`C${i}${"x".repeat(100)}`, "d"));
     const group = buildToolCatalog(["show_plugin_artifact"], [], many).groups[0];
-    expect(group.summary).toContain("C11:");
-    expect(group.summary).not.toContain("C12:");
-    expect(group.summary).toContain("8 more available in this group");
-    expect(group.summary.length).toBeLessThan(2_500);
+    expect(group.summary).toContain("C11");
+    expect(group.summary).not.toContain("C12");
+    expect(group.summary).toContain("and 8 more");
+    expect(group.summary.length).toBeLessThan(1_000);
   });
+
+  it("puts get_component_schema with show_plugin_artifact", () => {
+    const c = buildToolCatalog(["show_plugin_artifact", "get_component_schema"], [], [component("Funnel", "Stages.")]);
+    expect(c.groups.find((g) => g.id === "components")?.tools).toEqual(["show_plugin_artifact", "get_component_schema"]);
+    expect(c.groupOf.get("get_component_schema")).toBe("components");
+  });
+
 });
 
 describe("groupsLoadedByState", () => {

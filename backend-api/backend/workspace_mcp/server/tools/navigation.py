@@ -17,6 +17,7 @@ from workspace_mcp.server._helpers import (
     invalid_request,
     literal_values,
 )
+from workspace_mcp.server.access import tool_options
 
 
 def register(server: FastMCP, run: CommandRunner) -> None:
@@ -33,7 +34,8 @@ def register(server: FastMCP, run: CommandRunner) -> None:
                 "e.g. Q3 Review -> q3-review, before creating content for "
                 "that tab."
             ),
-        )
+        ),
+        **tool_options("manage_navigation_bar"),
     )
     async def manage_navigation_bar(
         operation: Annotated[NavigationOperation, Field(description="What to do with the navigation tabs.")],
@@ -103,7 +105,8 @@ def register(server: FastMCP, run: CommandRunner) -> None:
                 "For operation='tab', pass tab_id and optional dashboard_id; "
                 "omitted dashboard_id targets the current dashboard route."
             ),
-        )
+        ),
+        **tool_options("navigate_workspace"),
     )
     async def navigate_workspace(
         operation: Annotated[

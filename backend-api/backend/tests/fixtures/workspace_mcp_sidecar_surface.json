@@ -1,7 +1,7 @@
 {
   "_note": "Generated from the canonical FINOS Workspace MCP sidecar surface. Update this fixture only when the MCP contract changes intentionally.",
   "surface": {
-    "instructions": "Expose the active FINOS Workspace browser session as MCP tools. All tools require a running local FINOS Workspace browser bridge.\n\nConventions:\n- Use snake_case payloads.\n- Do not invent identifiers: every dashboard_id, widget_uuid, tab_id, origin, backend_id, and skill slug must come from a previous tool result.\n- Use add_generative_widget to add a text note (widget_type='note', placed as a markdown widget) or an HTML widget.\n\nRecommended workflow:\n1. Call get_workspace_snapshot first to discover valid dashboard_id, dashboard_composition, and skills from the live FINOS Workspace session.\n2. Call manage_dashboard with operation='create' when you need a fresh dashboard.\n3. Call list_available_widgets to enumerate candidate widgets, then get_widget_schema to inspect one exact widget contract before creating it.\n4. If a param returns requires_options_lookup=true, call get_params_options before create_widget or update_widget and do not invent values for that param.\n5. Call create_widget with explicit dashboard_id, origin, widget_id, data_args, and ui_args.\n\nDashboard targeting:\n- Every successful command result includes session_context.current_dashboard_uuid (and current_tab_id) \u2014 reuse that from the previous response instead of calling get_workspace_snapshot again. Use get_workspace_snapshot only on the first call, or after a navigation step that may have invalidated the tracked context.\n- Resolve dashboard_id from current_dashboard_uuid before each write. Provide dashboard_id explicitly when operating on a dashboard other than the current FINOS Workspace route.\n- Never match dashboards by name: duplicates with identical names are common. \"This dashboard\" means the current route; resolve via current_dashboard_uuid, not title.\n- Widget, navigation, and layout tools operate on an existing dashboard only; they never create dashboards. Use manage_dashboard with operation='create' to create a dashboard first. By default it activates the new dashboard route so follow-up snapshot and widget commands target it.\n\nLayout:\n- Visible placement is controlled by dashboard composition, not update_widget. Use manage_dashboard operation='read' or get_workspace_snapshot.dashboard_composition to inspect tabs and layout, then use update_widget_layout for x, y, w, h, and tab_id.\n- The grid is 40 columns wide: full width is w=40, half width is w=20, one quarter is w=10. Typical minimums are about min_w=8 and min_h=4. If a navigation_bar is present it usually occupies y=0 with h=2, so the first content row usually starts at y=2.\n\nNew-tab workflow:\n- add_generative_widget's inner_tab does not create tabs. To put content on a new tab: call manage_navigation_bar operation='add_tabs' with tabs such as [{\"name\":\"Q3 Review\"}], then navigate_workspace to the generated slug tab_id (e.g. q3-review), then create the widget without inner_tab or move an existing widget with update_widget_layout.\n\nData availability:\n- Ground every dashboard in data the FINOS Workspace already has. Only use widgets returned by list_available_widgets; do not fetch data from external sources such as the web or local files, and do not build or modify a backend to supply missing data.\n- If requested data is not available from any existing widget, build the parts that are available, add a note widget via add_generative_widget widget_type='note' listing the missing data and where it could come from, and ask the user how they want to proceed.\n- Only follow the app-builder resources to create or extend a backend when the user explicitly asks for that.",
+    "instructions": "Expose the active FINOS Workspace browser session as MCP tools. All tools require a running local FINOS Workspace browser bridge.\n\nConventions:\n- Use snake_case payloads.\n- Do not invent identifiers: every dashboard_id, widget_uuid, tab_id, origin, backend_id, and skill slug must come from a previous tool result.\n- Use add_generative_widget to add a text note (widget_type='note', placed as a markdown widget) or an HTML widget.\n\nRecommended workflow:\n1. Call get_workspace_snapshot first to discover valid dashboard_id, dashboard_composition, and skills from the live FINOS Workspace session.\n2. Call manage_dashboard with operation='create' when you need a fresh dashboard.\n3. Call list_available_widgets to enumerate candidate widgets, then get_widget_schema to inspect one exact widget contract before creating it.\n4. If a param returns requires_options_lookup=true, call get_params_options before create_widget or update_widget and do not invent values for that param.\n5. Call create_widget with explicit dashboard_id, origin, widget_id, data_args, and ui_args.\n\nDashboard targeting:\n- Every successful command result includes session_context.current_dashboard_uuid (and current_tab_id) \u2014 reuse that from the previous response instead of calling get_workspace_snapshot again. Use get_workspace_snapshot only on the first call, or after a navigation step that may have invalidated the tracked context.\n- Resolve dashboard_id from current_dashboard_uuid before each write. Provide dashboard_id explicitly when operating on a dashboard other than the current FINOS Workspace route.\n- Never match dashboards by name: duplicates with identical names are common. \"This dashboard\" means the current route; resolve via current_dashboard_uuid, not title.\n- Widget, navigation, and layout tools operate on an existing dashboard only; they never create dashboards. Use manage_dashboard with operation='create' to create a dashboard first. By default it activates the new dashboard route so follow-up snapshot and widget commands target it.\n\nLayout:\n- Visible placement is controlled by dashboard composition, not update_widget. Use manage_dashboard operation='read' or get_workspace_snapshot.dashboard_composition to inspect tabs and layout, then use update_widget_layout for x, y, w, h, and tab_id.\n- The grid is 40 columns wide: full width is w=40, half width is w=20, one quarter is w=10. Typical minimums are about min_w=8 and min_h=4. If a navigation_bar is present it usually occupies y=0 with h=2, so the first content row usually starts at y=2.\n\nNew-tab workflow:\n- add_generative_widget's inner_tab does not create tabs. To put content on a new tab: call manage_navigation_bar operation='add_tabs' with tabs such as [{\"name\":\"Q3 Review\"}], then navigate_workspace to the generated slug tab_id (e.g. q3-review), then create the widget without inner_tab or move an existing widget with update_widget_layout.\n\nData availability:\n- Ground every dashboard in data the FINOS Workspace already has. Only use widgets returned by list_available_widgets; do not fetch data from external sources such as the web or local files, and do not build or modify a backend to supply missing data.\n- If requested data is not available from any existing widget, build the parts that are available, add a note widget via add_generative_widget widget_type='note' listing the missing data and where it could come from, and ask the user how they want to proceed.\n- Only follow the app-builder resources to create or extend a backend when the user explicitly asks for that.\n\nAI Library (MCP servers, skills, prompts):\n- List before you save or delete: call list_mcp_servers, list_skills or list_prompts first, and take every server_id, skill slug and prompt_id from that result. Never invent ids or slugs.\n- save_mcp_server, remove_mcp_servers, save_skill, delete_skills, save_prompt, delete_prompts and manage_backends need an Admin or Developer account. When a tool answers unauthorized, tell the user instead of retrying.\n- To use a tool of one of the user's MCP servers, call search_mcp_tools, then call_mcp_tool with the server_id and tool_name of a match.",
     "prompts": [
       {
         "annotations": null,
@@ -25,7 +25,7 @@
         "messages": [
           {
             "role": "user",
-            "text": "Expose the active FINOS Workspace browser session as MCP tools. All tools require a running local FINOS Workspace browser bridge.\n\nConventions:\n- Use snake_case payloads.\n- Do not invent identifiers: every dashboard_id, widget_uuid, tab_id, origin, backend_id, and skill slug must come from a previous tool result.\n- Use add_generative_widget to add a text note (widget_type='note', placed as a markdown widget) or an HTML widget.\n\nRecommended workflow:\n1. Call get_workspace_snapshot first to discover valid dashboard_id, dashboard_composition, and skills from the live FINOS Workspace session.\n2. Call manage_dashboard with operation='create' when you need a fresh dashboard.\n3. Call list_available_widgets to enumerate candidate widgets, then get_widget_schema to inspect one exact widget contract before creating it.\n4. If a param returns requires_options_lookup=true, call get_params_options before create_widget or update_widget and do not invent values for that param.\n5. Call create_widget with explicit dashboard_id, origin, widget_id, data_args, and ui_args.\n\nDashboard targeting:\n- Every successful command result includes session_context.current_dashboard_uuid (and current_tab_id) \u2014 reuse that from the previous response instead of calling get_workspace_snapshot again. Use get_workspace_snapshot only on the first call, or after a navigation step that may have invalidated the tracked context.\n- Resolve dashboard_id from current_dashboard_uuid before each write. Provide dashboard_id explicitly when operating on a dashboard other than the current FINOS Workspace route.\n- Never match dashboards by name: duplicates with identical names are common. \"This dashboard\" means the current route; resolve via current_dashboard_uuid, not title.\n- Widget, navigation, and layout tools operate on an existing dashboard only; they never create dashboards. Use manage_dashboard with operation='create' to create a dashboard first. By default it activates the new dashboard route so follow-up snapshot and widget commands target it.\n\nLayout:\n- Visible placement is controlled by dashboard composition, not update_widget. Use manage_dashboard operation='read' or get_workspace_snapshot.dashboard_composition to inspect tabs and layout, then use update_widget_layout for x, y, w, h, and tab_id.\n- The grid is 40 columns wide: full width is w=40, half width is w=20, one quarter is w=10. Typical minimums are about min_w=8 and min_h=4. If a navigation_bar is present it usually occupies y=0 with h=2, so the first content row usually starts at y=2.\n\nNew-tab workflow:\n- add_generative_widget's inner_tab does not create tabs. To put content on a new tab: call manage_navigation_bar operation='add_tabs' with tabs such as [{\"name\":\"Q3 Review\"}], then navigate_workspace to the generated slug tab_id (e.g. q3-review), then create the widget without inner_tab or move an existing widget with update_widget_layout.\n\nData availability:\n- Ground every dashboard in data the FINOS Workspace already has. Only use widgets returned by list_available_widgets; do not fetch data from external sources such as the web or local files, and do not build or modify a backend to supply missing data.\n- If requested data is not available from any existing widget, build the parts that are available, add a note widget via add_generative_widget widget_type='note' listing the missing data and where it could come from, and ask the user how they want to proceed.\n- Only follow the app-builder resources to create or extend a backend when the user explicitly asks for that."
+            "text": "Expose the active FINOS Workspace browser session as MCP tools. All tools require a running local FINOS Workspace browser bridge.\n\nConventions:\n- Use snake_case payloads.\n- Do not invent identifiers: every dashboard_id, widget_uuid, tab_id, origin, backend_id, and skill slug must come from a previous tool result.\n- Use add_generative_widget to add a text note (widget_type='note', placed as a markdown widget) or an HTML widget.\n\nRecommended workflow:\n1. Call get_workspace_snapshot first to discover valid dashboard_id, dashboard_composition, and skills from the live FINOS Workspace session.\n2. Call manage_dashboard with operation='create' when you need a fresh dashboard.\n3. Call list_available_widgets to enumerate candidate widgets, then get_widget_schema to inspect one exact widget contract before creating it.\n4. If a param returns requires_options_lookup=true, call get_params_options before create_widget or update_widget and do not invent values for that param.\n5. Call create_widget with explicit dashboard_id, origin, widget_id, data_args, and ui_args.\n\nDashboard targeting:\n- Every successful command result includes session_context.current_dashboard_uuid (and current_tab_id) \u2014 reuse that from the previous response instead of calling get_workspace_snapshot again. Use get_workspace_snapshot only on the first call, or after a navigation step that may have invalidated the tracked context.\n- Resolve dashboard_id from current_dashboard_uuid before each write. Provide dashboard_id explicitly when operating on a dashboard other than the current FINOS Workspace route.\n- Never match dashboards by name: duplicates with identical names are common. \"This dashboard\" means the current route; resolve via current_dashboard_uuid, not title.\n- Widget, navigation, and layout tools operate on an existing dashboard only; they never create dashboards. Use manage_dashboard with operation='create' to create a dashboard first. By default it activates the new dashboard route so follow-up snapshot and widget commands target it.\n\nLayout:\n- Visible placement is controlled by dashboard composition, not update_widget. Use manage_dashboard operation='read' or get_workspace_snapshot.dashboard_composition to inspect tabs and layout, then use update_widget_layout for x, y, w, h, and tab_id.\n- The grid is 40 columns wide: full width is w=40, half width is w=20, one quarter is w=10. Typical minimums are about min_w=8 and min_h=4. If a navigation_bar is present it usually occupies y=0 with h=2, so the first content row usually starts at y=2.\n\nNew-tab workflow:\n- add_generative_widget's inner_tab does not create tabs. To put content on a new tab: call manage_navigation_bar operation='add_tabs' with tabs such as [{\"name\":\"Q3 Review\"}], then navigate_workspace to the generated slug tab_id (e.g. q3-review), then create the widget without inner_tab or move an existing widget with update_widget_layout.\n\nData availability:\n- Ground every dashboard in data the FINOS Workspace already has. Only use widgets returned by list_available_widgets; do not fetch data from external sources such as the web or local files, and do not build or modify a backend to supply missing data.\n- If requested data is not available from any existing widget, build the parts that are available, add a note widget via add_generative_widget widget_type='note' listing the missing data and where it could come from, and ask the user how they want to proceed.\n- Only follow the app-builder resources to create or extend a backend when the user explicitly asks for that.\n\nAI Library (MCP servers, skills, prompts):\n- List before you save or delete: call list_mcp_servers, list_skills or list_prompts first, and take every server_id, skill slug and prompt_id from that result. Never invent ids or slugs.\n- save_mcp_server, remove_mcp_servers, save_skill, delete_skills, save_prompt, delete_prompts and manage_backends need an Admin or Developer account. When a tool answers unauthorized, tell the user instead of retrying.\n- To use a tool of one of the user's MCP servers, call search_mcp_tools, then call_mcp_tool with the server_id and tool_name of a match."
           },
           {
             "role": "user",
@@ -312,9 +312,15 @@
     ],
     "tools": [
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
         "description": "Create a markdown note or HTML widget from inline content. The response includes widget_uuid; use that UUID for layout changes. To place the widget on a new tab, first call manage_navigation_bar operation='add_tabs', then navigate_workspace to the generated slug tab_id, then call this tool without inner_tab.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "add_generative_widget",
         "output_schema": {
           "additionalProperties": true,
@@ -401,10 +407,16 @@
         "title": null
       },
       {
-        "annotations": null,
-        "description": "Assign tasks to configured external FINOS Workspace agents. Get assigned_holder_url and assigned_agent_id from get_workspace_snapshot; do not invent them.",
-        "meta": null,
-        "name": "assign_tasks_to_agents",
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Call one tool of an MCP server that the FINOS Workspace user has enabled. Take server_id and tool_name from search_mcp_tools; do not invent them. parameters must follow the tool's input_schema. The user's roles decide which tools may run.",
+        "meta": {
+          "workspace/access": "any"
+        },
+        "name": "call_mcp_tool",
         "output_schema": {
           "additionalProperties": true,
           "type": "object"
@@ -412,51 +424,49 @@
         "parameters": {
           "additionalProperties": false,
           "properties": {
-            "task_requests": {
-              "description": "Array of objects shaped like {id, description, assigned_holder_url, assigned_agent_id}.",
-              "items": {
-                "additionalProperties": false,
-                "properties": {
-                  "assigned_agent_id": {
-                    "description": "The id of the agent that does the task. Take it from get_workspace_snapshot.",
-                    "type": "string"
-                  },
-                  "assigned_holder_url": {
-                    "description": "The address of the agent holder that serves the agent. Take it from get_workspace_snapshot.",
-                    "type": "string"
-                  },
-                  "description": {
-                    "description": "What the agent is to do.",
-                    "type": "string"
-                  },
-                  "id": {
-                    "description": "The id that identifies the task.",
-                    "type": "string"
-                  }
+            "parameters": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
                 },
-                "required": [
-                  "id",
-                  "description",
-                  "assigned_holder_url",
-                  "assigned_agent_id"
-                ],
-                "type": "object"
-              },
-              "type": "array"
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Object of arguments that follows the tool's input_schema."
+            },
+            "server_id": {
+              "description": "server_id of a search_mcp_tools match.",
+              "type": "string"
+            },
+            "tool_name": {
+              "description": "tool_name of a search_mcp_tools match.",
+              "type": "string"
             }
           },
           "required": [
-            "task_requests"
+            "server_id",
+            "tool_name"
           ],
           "type": "object"
         },
-        "tags": [],
+        "tags": [
+          "companion_only"
+        ],
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
         "description": "Create one widget on a target dashboard. Use list_available_widgets and get_widget_schema first. Use add_generative_widget for text notes and HTML widgets. Pass dry_run=true to validate and preview effective_params without changing the workspace.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "create_widget",
         "output_schema": {
           "additionalProperties": true,
@@ -534,9 +544,83 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Delete saved prompts from the FINOS Workspace prompt library. Needs an Admin or Developer account. Accepts 1 to 50 prompt ids from list_prompts. Returns the removed ids and the refused ids with a reason.",
+        "meta": {
+          "workspace/access": "connections"
+        },
+        "name": "delete_prompts",
+        "output_schema": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "prompt_ids": {
+              "description": "Ids of the saved prompts to delete, from list_prompts.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "prompt_ids"
+          ],
+          "type": "object"
+        },
+        "tags": [],
+        "title": null
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Delete user skills from the FINOS Workspace AI Library. Needs an Admin or Developer account. Accepts 1 to 20 slugs from list_skills. Plugin and agent skills are refused. Returns the removed slugs and the refused slugs with a reason.",
+        "meta": {
+          "workspace/access": "connections"
+        },
+        "name": "delete_skills",
+        "output_schema": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "slugs": {
+              "description": "Slugs of the user skills to delete, from list_skills.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "slugs"
+          ],
+          "type": "object"
+        },
+        "tags": [],
+        "title": null
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
         "description": "Delete one widget from a target dashboard. Identify the widget by widget_uuid (preferred) or widget_id.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "delete_widget",
         "output_schema": {
           "additionalProperties": true,
@@ -588,9 +672,15 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
         "description": "Fetch the valid values for one widget parameter (one parameter option query per call). Only call this after get_widget_schema shows the exact param has requires_options_lookup=true, and do not invent values for that param.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "get_params_options",
         "output_schema": {
           "additionalProperties": true,
@@ -636,9 +726,15 @@
         "title": null
       },
       {
-        "annotations": null,
-        "description": "Load one skill body from the FINOS Workspace skill library.",
-        "meta": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Load one skill body from the FINOS Workspace skill library. Works for user, plugin and agent skills. Get the slug from list_skills or snapshot.skills.",
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "get_skill_content",
         "output_schema": {
           "additionalProperties": true,
@@ -659,7 +755,7 @@
               "default": null
             },
             "slug": {
-              "description": "Exact skill slug from the latest workspace snapshot (snapshot.skills).",
+              "description": "Exact skill slug from list_skills or the latest workspace snapshot (snapshot.skills).",
               "type": "string"
             }
           },
@@ -672,9 +768,15 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
         "description": "Fetch current data for one FINOS Workspace data source. Only use this after selecting an exact widget identity and explicit data_args.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "get_widget_data",
         "output_schema": {
           "additionalProperties": true,
@@ -727,9 +829,15 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
         "description": "Fetch the exact schema for one available widget. data_args_schema and ui_args_schema are closed JSON Schemas for the data_args and ui_args of create_widget and update_widget: a ui_args key or value they do not accept refuses the call, and a data_args value they do not accept is ignored with a warning. method is the widget's HTTP method, and each param's in says where its value goes in the widget's request: path, query, header or body. mcp_tool, when present, names the MCP tool of the widget's own backend that queries what the widget shows, and how its params fill the tool's arguments. The response includes grid_data when layout defaults or min/max constraints are defined for that widget. If a param returns requires_options_lookup=true, call get_params_options before using that param in create_widget or update_widget.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "get_widget_schema",
         "output_schema": {
           "additionalProperties": true,
@@ -757,9 +865,15 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
         "description": "Request a fresh FINOS Workspace snapshot from the connected browser. Call this first when you need current dashboard state, dashboard identifiers across the workspace, or skill identifiers. The snapshot is intentionally compact: use list_available_widgets, get_widget_schema, and manage_dashboard for deeper follow-up inspection. dashboard_composition exposes deterministic tabs, layout coordinates, and groups for the current dashboard. If snapshot.skills lists a skill relevant to the request, call get_skill_content with its slug before composing.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "get_workspace_snapshot",
         "output_schema": {
           "additionalProperties": true,
@@ -774,9 +888,15 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
         "description": "List widgets available to the current FINOS Workspace session. Returns deterministic widget identities for later get_widget_schema and create_widget calls. Each returned widget includes origin; pass origin to other widget tools exactly as returned by list_available_widgets. A blank origin means the catalog is invalid. Only the deterministic plain-create subset is returned: widgets that still require runtime-only bootstrap are intentionally excluded; use add_generative_widget for notes. Without filters the entire catalog is returned, which can be hundreds of widgets \u2014 prefer a filter when you know the source. Large unfiltered results return a compact index plus a result_ref resource with the full catalog.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "list_available_widgets",
         "output_schema": {
           "additionalProperties": true,
@@ -816,9 +936,123 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "List the MCP servers of the FINOS Workspace user: their own servers, the servers that their data backends declare and the default servers of the deployment. Each server has id, name, url (query values hidden), enabled, connected, status, tool_count, header_names and origin ('user', 'backend' or 'default'). Header values are never returned. Call it before save_mcp_server or remove_mcp_servers to get the server_id.",
+        "meta": {
+          "workspace/access": "any"
+        },
+        "name": "list_mcp_servers",
+        "output_schema": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "query": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional text to filter by. Omit it to list every entry."
+            }
+          },
+          "type": "object"
+        },
+        "tags": [],
+        "title": null
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "List the saved prompts of the FINOS Workspace user. Each prompt has id, prompt, widgets and updated_at. Call it before save_prompt or delete_prompts to get the prompt_id.",
+        "meta": {
+          "workspace/access": "any"
+        },
+        "name": "list_prompts",
+        "output_schema": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "query": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional text to filter by. Omit it to list every entry."
+            }
+          },
+          "type": "object"
+        },
+        "tags": [],
+        "title": null
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "List the skills that the FINOS Workspace user can load: their own skills, plugin skills and the agent's skills. Each skill has slug, description, updated_at, source ('user', 'plugin' or 'agent') and, for plugin skills, plugin_name. Load a skill body with get_skill_content. Only user skills can be saved or deleted.",
+        "meta": {
+          "workspace/access": "any"
+        },
+        "name": "list_skills",
+        "output_schema": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "query": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Optional text to filter by. Omit it to list every entry."
+            }
+          },
+          "type": "object"
+        },
+        "tags": [],
+        "title": null
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
         "description": "List, read, or instantiate FINOS Workspace apps (dashboard templates). There is no app update or delete through this MCP surface. Apps bundle tabs, widget layouts, parameter groups, and suggested prompts. Instantiating one is the programmatic equivalent of clicking an app in the gallery. For list, apps come from the user's own backends (type='backend'), apps shared through their organization (type='shared'), and saved apps they created or that were shared with them (type='saved'). Each app includes name, template_id, description, type, backend_id, backend_name, is_shared, and created_by. For read, requires app_name (or template_id); resolves across all app sources and returns the full app definition including tabs with layouts (or widgets for saved apps), parameter groups, and suggested prompts. For instantiate, requires app_name (or template_id); creates a fresh dashboard from the app template and returns its dashboard_id. Pass that dashboard_id to subsequent dashboard-targeting tools. Apps are defined by the apps.json a backend serves; to author one, read the workspace://app-builder/index resource.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "manage_apps",
         "output_schema": {
           "additionalProperties": true,
@@ -906,9 +1140,15 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
         "description": "Manage FINOS Workspace data backends (the connections that power widgets). For list, returns each backend with id, name, url, status, and widget/app/agent counts. For add, requires name and url. For update, requires backend_id and at least one of name, url, endpoint_headers. For refresh, requires backend_id; re-fetches widgets and templates from the backend URL. For remove, requires backend_id. To author or debug a custom backend's widgets.json or apps.json, read the workspace://app-builder/index resource; it links the specs, minimal working examples, and validation/common-errors.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "connections"
+        },
         "name": "manage_backends",
         "output_schema": {
           "additionalProperties": true,
@@ -1025,9 +1265,15 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
         "description": "Create, read, or update one FINOS Workspace dashboard. Dashboard deletion is not available through this MCP surface. For create, pass name and optional dashboard_id and activate. For read, pass optional dashboard_id; omitted dashboard_id targets the current dashboard. For update, pass name; omitted dashboard_id resolves to the current dashboard the same way read does.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "manage_dashboard",
         "output_schema": {
           "additionalProperties": true,
@@ -1091,9 +1337,15 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
         "description": "Create or mutate navigation tabs on an existing dashboard's navigation_bar widget. If the dashboard does not already have a navigation_bar widget, call operation='create' first; it creates or initializes navigation tabs on that dashboard and does not create a dashboard. After add_tabs, navigate_workspace to the generated slug tab_id, e.g. Q3 Review -> q3-review, before creating content for that tab.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "manage_navigation_bar",
         "output_schema": {
           "additionalProperties": true,
@@ -1173,9 +1425,15 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
         "description": "Navigate the FINOS Workspace browser to an existing dashboard or inner tab. For operation='dashboard', pass dashboard_id and optional tab_id. For operation='tab', pass tab_id and optional dashboard_id; omitted dashboard_id targets the current dashboard route.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "navigate_workspace",
         "output_schema": {
           "additionalProperties": true,
@@ -1226,9 +1484,15 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
         "description": "Read one widget from the active dashboard. Identify the widget by widget_uuid (preferred) or widget_id.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "read_widget",
         "output_schema": {
           "additionalProperties": true,
@@ -1280,9 +1544,321 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Remove user MCP servers from the FINOS Workspace AI Library. Needs an Admin or Developer account. Accepts 1 to 20 server ids from list_mcp_servers. Servers that a data backend declares and default servers are refused. Returns the removed servers and the refused ids with a reason.",
+        "meta": {
+          "workspace/access": "connections"
+        },
+        "name": "remove_mcp_servers",
+        "output_schema": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "server_ids": {
+              "description": "Ids of the user servers to remove, from list_mcp_servers.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "server_ids"
+          ],
+          "type": "object"
+        },
+        "tags": [],
+        "title": null
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Add a user MCP server, or change one, in the FINOS Workspace AI Library. Needs an Admin or Developer account. To add a server, send name and url and no server_id. To change one, send its server_id from list_mcp_servers and the fields to change. headers is write-only: a header that the list leaves out stays as it is, and a header with value null is deleted. Names are unique. Servers that a data backend declares cannot be changed. A default server can only be switched on or off with enabled. Returns the server, what changed ('added', 'edited' or 'unchanged') and its connection status.",
+        "meta": {
+          "workspace/access": "connections"
+        },
+        "name": "save_mcp_server",
+        "output_schema": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Whether the Copilot uses the server's tools. New servers are enabled by default."
+            },
+            "headers": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "key": {
+                        "description": "The name of the header that the MCP server receives.",
+                        "type": "string"
+                      },
+                      "value": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "The value of the header. Null deletes the header. A value is never returned."
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Array of {\"key\", \"value\"} objects. A null value deletes the header; headers left out stay as they are."
+            },
+            "name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Server display name. Required to add a server."
+            },
+            "server_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Id of the user server to change, from list_mcp_servers. Omit it to add a server."
+            },
+            "url": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "MCP server URL. Required to add a server."
+            }
+          },
+          "type": "object"
+        },
+        "tags": [],
+        "title": null
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Save a prompt in the FINOS Workspace prompt library, or change a saved one. Needs an Admin or Developer account. Omit prompt_id to add a prompt; pass a prompt_id from list_prompts to change that prompt.",
+        "meta": {
+          "workspace/access": "connections"
+        },
+        "name": "save_prompt",
+        "output_schema": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "prompt": {
+              "description": "Prompt text.",
+              "type": "string"
+            },
+            "prompt_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Id of the saved prompt to change, from list_prompts. Omit it to add a prompt."
+            },
+            "widgets": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Widget ids the prompt applies to, from list_available_widgets."
+            }
+          },
+          "required": [
+            "prompt"
+          ],
+          "type": "object"
+        },
+        "tags": [],
+        "title": null
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
+        "description": "Add a user skill, or change one, in the FINOS Workspace AI Library. Needs an Admin or Developer account. A new slug adds a skill and needs content; an existing user slug from list_skills changes it. description holds at most 500 characters and content at most 20000. Fields left out stay as they are. Plugin and agent skills cannot be changed.",
+        "meta": {
+          "workspace/access": "connections"
+        },
+        "name": "save_skill",
+        "output_schema": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Skill body in markdown."
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "When the skill applies, shown in skill lists."
+            },
+            "slug": {
+              "description": "Skill slug: lowercase letters, digits and hyphens. Reuse a slug to change that skill.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "slug"
+          ],
+          "type": "object"
+        },
+        "tags": [],
+        "title": null
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Search the tools of the MCP servers that the FINOS Workspace user has enabled. Returns up to 8 matches, each with server_id, server, tool_name, description, read_only and input_schema, and the total count. Pass server_id and tool_name of a match to call_mcp_tool.",
+        "meta": {
+          "workspace/access": "any"
+        },
+        "name": "search_mcp_tools",
+        "output_schema": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "query": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Words to look for in tool names and descriptions. Omit it to list the first tools."
+            },
+            "server_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Only search the tools of this server, from list_mcp_servers."
+            }
+          },
+          "type": "object"
+        },
+        "tags": [
+          "companion_only"
+        ],
+        "title": null
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
         "description": "Update one existing widget on a target dashboard. Identify the widget by widget_uuid (preferred) or widget_id. Use read_widget first to inspect current params, and verify effective_params in the response matches your intent; a plugin widget's settings come back as effective_ui_args.config. Send only the requested plugin settings in ui_args.config. Omitted settings keep their saved overrides. Reset an override only when the user explicitly asks. Config changes only: for placement (x, y, w, h, tab_id) use update_widget_layout. Pass dry_run=true to validate and preview effective_params without changing the workspace.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "update_widget",
         "output_schema": {
           "additionalProperties": true,
@@ -1372,9 +1948,15 @@
         "title": null
       },
       {
-        "annotations": null,
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        },
         "description": "Move or resize one widget in dashboard layout space. Identify the widget by widget_uuid (preferred) or widget_id. The layout grid is 40 columns wide: full width is w=40, half width is w=20, one quarter is w=10. If a navigation_bar is present, first content usually starts at y=2.",
-        "meta": null,
+        "meta": {
+          "workspace/access": "any"
+        },
         "name": "update_widget_layout",
         "output_schema": {
           "additionalProperties": true,

@@ -37,6 +37,7 @@ from workspace_mcp.server._helpers import (
     required_widget_config,
     widget_config,
 )
+from workspace_mcp.server.access import tool_options
 
 type DashboardId = Annotated[str | None, Field(description=DASHBOARD_ID_PARAM)]
 type WidgetUuid = Annotated[str | None, Field(description=WIDGET_UUID_PARAM)]
@@ -79,7 +80,8 @@ def register(server: FastMCP, run: CommandRunner, offload_store: ResultOffloadSt
         description=describe_tool(
             "Fetch current data for one FINOS Workspace data source.",
             "Only use this after selecting an exact widget identity and explicit data_args.",
-        )
+        ),
+        **tool_options("get_widget_data"),
     )
     async def get_widget_data(
         origin: Annotated[str, Field(description=ORIGIN_PARAM)],
@@ -134,7 +136,8 @@ def register(server: FastMCP, run: CommandRunner, offload_store: ResultOffloadSt
                 "hundreds of widgets — prefer a filter when you know the source."
             ),
             ("Large unfiltered results return a compact index plus a result_ref resource with the full catalog."),
-        )
+        ),
+        **tool_options("list_available_widgets"),
     )
     async def list_available_widgets(
         origin: Annotated[
@@ -196,7 +199,8 @@ def register(server: FastMCP, run: CommandRunner, offload_store: ResultOffloadSt
                 "If a param returns requires_options_lookup=true, call get_params_options "
                 "before using that param in create_widget or update_widget."
             ),
-        )
+        ),
+        **tool_options("get_widget_schema"),
     )
     async def get_widget_schema(
         origin: Annotated[str, Field(description=ORIGIN_PARAM)],
@@ -226,7 +230,8 @@ def register(server: FastMCP, run: CommandRunner, offload_store: ResultOffloadSt
                 "Only call this after get_widget_schema shows the exact param has "
                 "requires_options_lookup=true, and do not invent values for that param."
             ),
-        )
+        ),
+        **tool_options("get_params_options"),
     )
     async def get_params_options(
         origin: Annotated[str, Field(description=ORIGIN_PARAM)],
@@ -263,7 +268,8 @@ def register(server: FastMCP, run: CommandRunner, offload_store: ResultOffloadSt
         description=describe_tool(
             "Read one widget from the active dashboard.",
             "Identify the widget by widget_uuid (preferred) or widget_id.",
-        )
+        ),
+        **tool_options("read_widget"),
     )
     async def read_widget(
         widget_uuid: WidgetUuid = None,
@@ -288,7 +294,8 @@ def register(server: FastMCP, run: CommandRunner, offload_store: ResultOffloadSt
             "Use list_available_widgets and get_widget_schema first.",
             "Use add_generative_widget for text notes and HTML widgets.",
             ("Pass dry_run=true to validate and preview effective_params without changing the workspace."),
-        )
+        ),
+        **tool_options("create_widget"),
     )
     async def create_widget(
         origin: Annotated[str, Field(description=ORIGIN_PARAM)],
@@ -354,7 +361,8 @@ def register(server: FastMCP, run: CommandRunner, offload_store: ResultOffloadSt
             ),
             ("Config changes only: for placement (x, y, w, h, tab_id) use update_widget_layout."),
             ("Pass dry_run=true to validate and preview effective_params without changing the workspace."),
-        )
+        ),
+        **tool_options("update_widget"),
     )
     async def update_widget(
         widget_uuid: WidgetUuid = None,
@@ -420,7 +428,8 @@ def register(server: FastMCP, run: CommandRunner, offload_store: ResultOffloadSt
                 "w=20, one quarter is w=10. If a navigation_bar is present, first "
                 "content usually starts at y=2."
             ),
-        )
+        ),
+        **tool_options("update_widget_layout"),
     )
     async def update_widget_layout(  # noqa: PLR0913, PLR0917
         x: Annotated[float, Field(description="The column of the widget's left edge on the dashboard grid.")],
@@ -470,7 +479,8 @@ def register(server: FastMCP, run: CommandRunner, offload_store: ResultOffloadSt
         description=describe_tool(
             "Delete one widget from a target dashboard.",
             "Identify the widget by widget_uuid (preferred) or widget_id.",
-        )
+        ),
+        **tool_options("delete_widget"),
     )
     async def delete_widget(
         widget_uuid: WidgetUuid = None,

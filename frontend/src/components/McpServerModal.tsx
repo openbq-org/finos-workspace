@@ -1,6 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import z from "zod";
 import { Button } from "~/components/ds/atoms/Button";
 import { BaseDialog } from "~/components/ds/dialogs/BaseDialog";
 import {
@@ -14,8 +13,12 @@ import Tooltip from "~/components/Tooltip";
 import { type StateDispatch, useStateReducer } from "~/hooks/useStateReducer";
 import { docsUrl } from "~/lib/docsUrl";
 import {
+  type McpServerSchema,
+  mcpServerConfig,
+  mcpServerSchema,
+} from "~/lib/mcpServerConfig";
+import {
   type McpConnection,
-  type McpServer,
   PENDING_CONNECTION_STATES,
   useShallowMcpToolsStore,
 } from "~/lib/state/mcpTools";
@@ -361,22 +364,7 @@ type McpServerModalState = {
   searchTerm: string;
 };
 
-const mcpServerSchema = z.object({
-  name: z.string().min(1, "Server name is required"),
-  url: z.url("Invalid URL format").min(1, "URL is required"),
-  clientName: z.string().optional(),
-  customHeaders: z
-    .array(
-      z.object({
-        key: z.string().min(1, "Header key is required"),
-        value: z.string().min(1, "Header value is required"),
-      }),
-    )
-    .default([]),
-  removedHeaders: z.array(z.string()).default([]),
-});
-
-export type McpServerSchema = z.infer<typeof mcpServerSchema>;
+export type { McpServerSchema };
 
 export const McpServerModal = memo(({ onClose }: Omit<McpServerModalProps, "open">) => {
   const servers = useShallowMcpToolsStore((state) => state.servers);
@@ -546,26 +534,7 @@ export function ManageMcpServer(props: ManageMcpServerProps) {
 
   const handleSave = useCallback(
     (server: McpServerSchema) => {
-      const newServerData: Pick<
-        McpServer,
-        "name" | "url" | "clientName" | "customHeaders"
-      > = {
-        name: server.name.trim(),
-        clientName: (server.clientName ?? "").trim(),
-        url: server.url.trim(),
-        customHeaders: undefined,
-      };
-
-      const headersObject: Record<string, string | null> = {};
-      for (const name of server.removedHeaders) headersObject[name] = null;
-      for (const header of server.customHeaders) {
-        if (header.key.trim() && header.value.trim()) {
-          headersObject[header.key.trim()] = header.value.trim();
-        }
-      }
-      if (Object.keys(headersObject).length > 0) {
-        newServerData.customHeaders = headersObject;
-      }
+      const newServerData = mcpServerConfig(server);
       try {
         if (existingServerId) {
           updateServer(existingServerId, newServerData, true);

@@ -72,6 +72,26 @@ class TestDefaultMcpServers:
             servers = await _servers(auth_client, [USER_SERVER])
         assert [s["id"] for s in servers] == ["mine"]
 
+    @pytest.mark.asyncio
+    async def test_only_the_defaults_say_that_they_are_defaults(self, auth_client):
+        with patch.object(settings, "DEFAULT_MCP_SERVERS", [DEFAULT]):
+            servers = await _servers(auth_client, [USER_SERVER])
+        assert {s["id"]: s["isDefault"] for s in servers} == {"tools": True, "mine": False}
+
+    @pytest.mark.asyncio
+    async def test_a_stored_copy_of_a_default_is_still_a_default(self, auth_client):
+        switched_off = {"id": "tools", "name": "Tools", "url": TOOLS_URL + "/", "enabled": False, "tools": []}
+        with patch.object(settings, "DEFAULT_MCP_SERVERS", [DEFAULT]):
+            servers = await _servers(auth_client, [switched_off])
+        assert [(s["id"], s["enabled"], s["isDefault"]) for s in servers] == [("tools", False, True)]
+
+    @pytest.mark.asyncio
+    async def test_the_default_flag_is_not_stored(self, auth_client):
+        claimed = {**USER_SERVER, "isDefault": True}
+        with patch.object(settings, "DEFAULT_MCP_SERVERS", []):
+            servers = await _servers(auth_client, [claimed])
+        assert [(s["id"], s["isDefault"]) for s in servers] == [("mine", False)]
+
 
 class TestDefaultMcpServersSetting:
     def test_it_is_read_from_a_json_environment_variable(self):

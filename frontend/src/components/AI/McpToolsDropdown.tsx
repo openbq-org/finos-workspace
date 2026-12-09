@@ -19,11 +19,17 @@ import {
   type McpServer,
   useShallowMcpToolsStore,
 } from "~/lib/state/mcpTools";
+import {
+  setWorkspaceToolsDisabled,
+  useWorkspaceToolsChoice,
+  WORKSPACE_SERVER_ID,
+} from "~/lib/state/workspaceTools";
 import { cn } from "~/lib/utils";
 import { MARKDOWN_SANITIZE_CONFIG } from "~/lib/utils/sanitize";
 import { DropdownMenuContentVariants } from "../ds/atoms/DropdownMenu";
 import { Input } from "../ds/atoms/Input";
 import { inertImageOverride } from "./MarkdownOverrides";
+import { WORKSPACE_TOOLS_NAME } from "./mcpFeatures/WorkspaceToolsFeatures";
 import { schemaParameters } from "./utils/mcpToolSchema";
 
 interface McpToolsDropdownProps {
@@ -31,6 +37,11 @@ interface McpToolsDropdownProps {
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
 }
+
+type ToggleTools = (toolIds: string[], enabled: boolean) => void;
+
+const toggleWorkspaceTools: ToggleTools = (toolIds, enabled) =>
+  setWorkspaceToolsDisabled(toolIds, !enabled);
 
 const markdownOptions = {
   disableParsingRawHTML: true,
@@ -176,9 +187,30 @@ export function McpToolsDropdown({
   );
 
   const access = useCopilotAccessStore((state) => state.access);
+  const workspaceTools = useWorkspaceToolsChoice();
+
+  const workspaceServer = useMemo((): McpServer | null => {
+    if (!(workspaceTools.ready && workspaceTools.url && workspaceTools.tools.length))
+      return null;
+    const off = new Set(workspaceTools.disabled);
+    return {
+      id: WORKSPACE_SERVER_ID,
+      name: WORKSPACE_TOOLS_NAME,
+      url: workspaceTools.url,
+      enabled: true,
+      toolsEnabled: true,
+      tools: workspaceTools.tools.map((tool) => ({
+        id: tool.name,
+        name: tool.name,
+        description: tool.description ?? undefined,
+        inputSchema: tool.inputSchema,
+        enabled: !off.has(tool.name),
+      })),
+    };
+  }, [workspaceTools]);
 
   const filteredServers = useMemo(() => {
-    let processedServers = dedupeIframeServersByUrl(
+    const userServers = dedupeIframeServersByUrl(
       servers.filter((server) => {
         const connection = getMCPConnection(server.id);
         return connection?.state === "ready" && server.enabled;
@@ -189,6 +221,9 @@ export function McpToolsDropdown({
         isMcpToolAllowed(access, server.url, tool.id),
       ),
     }));
+    let processedServers = workspaceServer
+      ? [workspaceServer, ...userServers]
+      : userServers;
 
     if (searchQuery) {
       const query = searchQuery.toLowerCase();
@@ -215,7 +250,14 @@ export function McpToolsDropdown({
     }
 
     return processedServers;
-  }, [servers, searchQuery, getMCPConnection, mcpConnectionRegistry, access]);
+  }, [
+    servers,
+    searchQuery,
+    getMCPConnection,
+    mcpConnectionRegistry,
+    access,
+    workspaceServer,
+  ]);
 
   return (
     <PopoverRoot open={open} onOpenChange={onOpenChange}>
@@ -261,13 +303,24 @@ export function McpToolsDropdown({
 
         <div className="flex-1 overflow-y-auto max-h-48 -mt-2.5">
           {filteredServers.length > 0 ? (
-            filteredServers.map((server) => (
-              <McpServerItem
-                key={server.id}
-                server={server}
-                searchQuery={searchQuery}
-              />
-            ))
+            filteredServers.map((server) =>
+              server.id === workspaceServer?.id &&
+              server.url === workspaceServer.url ? (
+                <McpServerItem
+                  key={server.id}
+                  server={server}
+                  searchQuery={searchQuery}
+                  connected
+                  onToggle={toggleWorkspaceTools}
+                />
+              ) : (
+                <McpServerItem
+                  key={server.id}
+                  server={server}
+                  searchQuery={searchQuery}
+                />
+              ),
+            )
           ) : (
             <div className="p-4 text-center text-ds-text-caption">
               {servers.length === 0
@@ -283,8 +336,15 @@ export function McpToolsDropdown({
   );
 }
 
-const McpServerItem = memo((props: { server: McpServer; searchQuery: string }) => {
-  const { server, searchQuery } = props;
+type McpServerItemProps = {
+  server: McpServer;
+  searchQuery: string;
+  connected?: boolean;
+  onToggle?: ToggleTools;
+};
+
+const McpServerItem = memo((props: McpServerItemProps) => {
+  const { server, searchQuery, connected, onToggle } = props;
   const { connection, toggleServerTools, toggleTool } = useShallowMcpToolsStore(
     (state) => ({
       connection: state.getMCPConnection(props.server.id),
@@ -297,7 +357,8 @@ const McpServerItem = memo((props: { server: McpServer; searchQuery: string }) =
 
   const { isConnected, checkboxState, displayToolCount, displayTotalToolCount } =
     useMemo(() => {
-      const isConnected = connection?.state === "ready" && server.enabled;
+      const isConnected =
+        connected ?? (connection?.state === "ready" && server.enabled);
 
       const enabledToolsCount = server.tools.filter((tool) => tool.enabled).length;
       const totalToolsCount = server.tools.length;
@@ -314,7 +375,7 @@ const McpServerItem = memo((props: { server: McpServer; searchQuery: string }) =
       const displayToolCount = enabledToolsCount;
       const displayTotalToolCount = totalToolsCount;
       return { isConnected, checkboxState, displayToolCount, displayTotalToolCount };
-    }, [connection, server]);
+    }, [connection, server, connected]);
 
   useEffect(() => {
     setIsCollapsed(searchQuery === "");
@@ -343,14 +404,20 @@ const McpServerItem = memo((props: { server: McpServer; searchQuery: string }) =
               e.stopPropagation();
               if (!isConnected) return;
               const shouldSelectAll = checkboxState !== true;
-              if (!searchQuery) return toggleServerTools(server.id, shouldSelectAll);
               const toolIds = server.tools.map((tool) => tool.id);
+              if (onToggle) return onToggle(toolIds, shouldSelectAll);
+              if (!searchQuery) return toggleServerTools(server.id, shouldSelectAll);
               toggleTool(server.id, toolIds, shouldSelectAll);
             }}
             onKeyDown={(e) => {
               if ((e.key === "Enter" || e.key === " ") && isConnected) {
                 e.stopPropagation();
                 const shouldSelectAll = checkboxState !== true;
+                if (onToggle)
+                  return onToggle(
+                    server.tools.map((tool) => tool.id),
+                    shouldSelectAll,
+                  );
                 toggleServerTools(server.id, shouldSelectAll);
               }
             }}
@@ -411,6 +478,7 @@ const McpServerItem = memo((props: { server: McpServer; searchQuery: string }) =
                 tool={tool}
                 isConnected={isConnected}
                 iframeParams={server.iframeParams}
+                onToggle={onToggle}
               />
             ))}
           </div>
@@ -425,12 +493,15 @@ type McpToolItemProps = {
   tool: McpServer["tools"][number];
   isConnected: boolean;
   iframeParams?: Record<string, string>;
+  onToggle?: ToggleTools;
 };
 
 const McpToolItem = memo((props: McpToolItemProps) => {
-  const { serverId, tool, isConnected, iframeParams } = props;
+  const { serverId, tool, isConnected, iframeParams, onToggle } = props;
   const isChecked = tool.enabled;
-  const toggleTool = useShallowMcpToolsStore((state) => state.toggleTool);
+  const toggleStoredTool = useShallowMcpToolsStore((state) => state.toggleTool);
+  const toggleTool = () =>
+    onToggle ? onToggle([tool.id], !isChecked) : toggleStoredTool(serverId, tool.id);
 
   const params = useMemo(
     () => schemaParameters(tool.inputSchema, iframeParams),
@@ -522,14 +593,10 @@ const McpToolItem = memo((props: McpToolItemProps) => {
     >
       <div
         onClick={() => {
-          if (isConnected) {
-            toggleTool(serverId, tool.id);
-          }
+          if (isConnected) toggleTool();
         }}
         onKeyDown={(e) => {
-          if ((e.key === "Enter" || e.key === " ") && isConnected) {
-            toggleTool(serverId, tool.id);
-          }
+          if ((e.key === "Enter" || e.key === " ") && isConnected) toggleTool();
         }}
         role="checkbox"
         aria-checked={isChecked}

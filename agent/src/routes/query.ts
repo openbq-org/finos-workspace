@@ -128,7 +128,7 @@ export const QueryRequestSchema = z.object({
     .refine((o) => Object.keys(o).length <= LIMITS.options, "Too many options")
     .optional()
     .describe(
-      `The settings that the user picked from the features of the descriptor, as an object of names to booleans or strings. At most ${LIMITS.options} keys.`,
+      `The settings that the user picked from the features of the descriptor, as an object of names to booleans or strings. At most ${LIMITS.options} keys. The FINOS Workspace adds \`workspace-tools: "off"\` when the user's roles grant none of its tools or the user switched every one of them off: the agent then offers no tool that changes the dashboard.`,
     ),
   skills_catalog: z
     .array(
@@ -563,6 +563,7 @@ async function answerQuery(
         tieredWidgets,
         workspaceState,
         promptSuggestionsEnabled,
+        workspaceToolsOff: getOption("workspace-tools") === "off",
         conversationId,
         scopeSecret: services?.config.scopeSecret ?? null,
         agentTools: agentMcp

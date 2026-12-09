@@ -76,8 +76,6 @@ describe("useCopilotStore - Actions", () => {
       selectedModelByAgent: { "default-copilot": "gpt-4" },
       selectedCopilot: null,
       externalCopilotHolders: [],
-      orchestrationModeEnabled: false,
-      agentOrchestrationMap: {},
       copilotTextSuggestions: [],
       showWelcome: true,
       isFullscreen: false,
@@ -655,62 +653,6 @@ describe("useCopilotStore - Actions", () => {
       setCopilotTextSuggestions(suggestions);
 
       expect(useCopilotStore.getState().copilotTextSuggestions).toEqual(suggestions);
-    });
-  });
-
-  describe("Orchestration Mode", () => {
-    it("enables orchestration mode", () => {
-      const { setOrchestrationModeEnabled } = useCopilotStore.getState();
-      setOrchestrationModeEnabled(true);
-
-      expect(useCopilotStore.getState().orchestrationModeEnabled).toBe(true);
-    });
-
-    it("enables agent orchestration", () => {
-      const { enableAgentOrchestration } = useCopilotStore.getState();
-      enableAgentOrchestration("holder-1", "agent-1");
-
-      expect(useCopilotStore.getState().agentOrchestrationMap).toEqual({
-        "holder-1": ["agent-1"],
-      });
-    });
-
-    it("disables agent orchestration", () => {
-      useCopilotStore.setState({
-        agentOrchestrationMap: { "holder-1": ["agent-1", "agent-2"] },
-      });
-
-      const { disableAgentOrchestration } = useCopilotStore.getState();
-      disableAgentOrchestration("holder-1", "agent-1");
-
-      expect(useCopilotStore.getState().agentOrchestrationMap).toEqual({
-        "holder-1": ["agent-2"],
-      });
-    });
-
-    it("toggles agent orchestration", () => {
-      const { toggleAgentOrchestration } = useCopilotStore.getState();
-
-      toggleAgentOrchestration("holder-1", "agent-1");
-      expect(useCopilotStore.getState().agentOrchestrationMap["holder-1"]).toContain(
-        "agent-1",
-      );
-
-      toggleAgentOrchestration("holder-1", "agent-1");
-      expect(
-        useCopilotStore.getState().agentOrchestrationMap["holder-1"],
-      ).not.toContain("agent-1");
-    });
-
-    it("clears agent orchestration map", () => {
-      useCopilotStore.setState({
-        agentOrchestrationMap: { "holder-1": ["agent-1"] },
-      });
-
-      const { clearAgentOrchestrationMap } = useCopilotStore.getState();
-      clearAgentOrchestrationMap();
-
-      expect(useCopilotStore.getState().agentOrchestrationMap).toEqual({});
     });
   });
 

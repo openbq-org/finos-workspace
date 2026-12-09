@@ -88,6 +88,29 @@ describe("extractWidgetItems — inline text content", () => {
   });
 });
 
+describe("extractWidgetItems — rows with a widget context", () => {
+  it("keeps the rows as a table and the widget's context as text", async () => {
+    const rows = [{ label: "Hallo from Berlin", value: 4 }];
+    const context = JSON.stringify({ widget_context: { filtered_by: { shapes: ["Area 1"] } } });
+    const tm = msg(
+      [
+        {
+          items: [
+            { content: JSON.stringify(rows) },
+            { content: context, data_format: { data_type: "object", parse_as: "text" } },
+          ],
+        },
+      ],
+      [{ widget_uuid: "u-1" }],
+    );
+    const items = await extractWidgetItems(tm, [widget("u-1", "Heat")]);
+    expect(items.map((item) => [item.name, item.content])).toEqual([
+      ["Heat", JSON.stringify(rows)],
+      ["Heat", context],
+    ]);
+  });
+});
+
 describe("extractWidgetItems — inline image", () => {
   it("emits an image media part with mediaType from data_format.data_type", async () => {
     const tm = msg(

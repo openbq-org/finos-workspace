@@ -28,16 +28,11 @@ vi.mock("~/components/Icon", () => ({
   default: () => <span data-testid="icon" />,
 }));
 
-const sysMsg = (
-  message: string,
-  orchestrationModeEnabled?: boolean,
-  timestamp = 1,
-): SystemMessage => ({
+const sysMsg = (message: string, timestamp = 1): SystemMessage => ({
   role: "system",
   content: { eventType: "INFO", message },
   copilotId: "default-copilot",
   timestamp,
-  orchestrationModeEnabled,
 });
 
 const aiMsg = (content: string, suggestions?: string[], timestamp = 1): AIMessage => ({
@@ -55,11 +50,11 @@ const humanMsg = (content: string, timestamp = 1): HumanMessage => ({
   timestamp,
 });
 
-describe("createMessageGroups - reasoning title derives from per-message snapshot", () => {
-  it("completed group with orchestration OFF snapshot shows generic title", () => {
+describe("createMessageGroups - reasoning title", () => {
+  it("completed group shows the generic title", () => {
     const messages: Message[] = [
-      sysMsg("Analyzing your question...", false, 1),
-      sysMsg("Searching widgets...", false, 2),
+      sysMsg("Analyzing your question...", 1),
+      sysMsg("Searching widgets...", 2),
     ];
 
     const { groupedMessages } = createMessageGroups(messages, false);
@@ -68,56 +63,12 @@ describe("createMessageGroups - reasoning title derives from per-message snapsho
     expect(groupedMessages[0].groupTitle).toBe("Step-by-step reasoning");
   });
 
-  it("completed group with orchestration ON snapshot keeps last dynamic status as title", () => {
-    const messages: Message[] = [
-      sysMsg("Analyzing your question...", true, 1),
-      sysMsg("Searching widgets...", true, 2),
-    ];
-
-    const { groupedMessages } = createMessageGroups(messages, false);
-
-    expect(groupedMessages).toHaveLength(1);
-    expect(groupedMessages[0].groupTitle).toBe("Searching widgets...");
-  });
-
-  it("title does not depend on any external/global state - same input is stable", () => {
-    const off: Message[] = [sysMsg("Searching widgets...", false, 1)];
-    const on: Message[] = [sysMsg("Searching widgets...", true, 1)];
-
-    expect(createMessageGroups(off, false).groupedMessages[0].groupTitle).toBe(
-      "Step-by-step reasoning",
-    );
-    expect(createMessageGroups(on, false).groupedMessages[0].groupTitle).toBe(
-      "Searching widgets...",
-    );
-  });
-
-  it("active (loading) group shows dynamic status even without orchestration", () => {
-    const messages: Message[] = [sysMsg("Searching widgets...", false, 1)];
+  it("active (loading) group shows the last status", () => {
+    const messages: Message[] = [sysMsg("Searching widgets...", 1)];
 
     const { groupedMessages } = createMessageGroups(messages, true);
 
     expect(groupedMessages[0].groupTitle).toBe("Searching widgets...");
-  });
-
-  it("reloaded message without snapshot defaults to generic title when completed", () => {
-    const messages: Message[] = [sysMsg("Searching widgets...", undefined, 1)];
-
-    const { groupedMessages } = createMessageGroups(messages, false);
-
-    expect(groupedMessages[0].groupTitle).toBe("Step-by-step reasoning");
-  });
-
-  it("last message snapshot wins within a merged group", () => {
-    const messages: Message[] = [
-      sysMsg("Analyzing your question...", true, 1),
-      sysMsg("Searching widgets...", false, 2),
-    ];
-
-    const { groupedMessages } = createMessageGroups(messages, false);
-
-    expect(groupedMessages).toHaveLength(1);
-    expect(groupedMessages[0].groupTitle).toBe("Step-by-step reasoning");
   });
 });
 

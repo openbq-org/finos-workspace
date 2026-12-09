@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useActiveWorkspaceDashboardId } from "~/components/AI/hooks/useActiveWorkspaceDashboardId";
 import type { WorkspaceStateT } from "~/components/AI/hooks/useAiFetchRequestInit";
 import { ALL_AI_FEATURES } from "~/lib/constants";
+import { canAddConnections, canShare, useAccessStore } from "~/lib/state/access";
 import { type Item, useAppStore } from "~/lib/state/app";
 import { useAuthStore } from "~/lib/state/auth";
 import { useCopilotStore } from "~/lib/state/copilot";
@@ -13,21 +14,6 @@ import {
   getDashboardInfo,
   serializeDashboardTabId,
 } from "~/lib/utils/workspaceDashboard";
-
-function toFeatureKeys(features: unknown): Record<string, boolean> {
-  if (!features || typeof features !== "object") return {};
-
-  try {
-    return Object.fromEntries(
-      Object.entries(features).map(([key, value]) => [
-        key,
-        typeof value === "boolean" ? value : typeof value === "object",
-      ]),
-    );
-  } catch {
-    return {};
-  }
-}
 
 function getPageContext(
   lastVisitedPage: string | undefined,
@@ -90,37 +76,6 @@ export function useWorkspaceBridgeSnapshot() {
     const innerTab = currentTab || appState.getLastInnerTab(currentDashboardId) || "";
     const pageContext = getPageContext(authState.lastVisitedPage, currentDashboardId);
 
-    const workspaceAgents = copilotState.orchestrationModeEnabled
-      ? copilotState.externalCopilotHolders
-          .filter((holder) => holder.enabled !== false)
-          .flatMap((holder) =>
-            (holder.copilots || []).map((agent) => {
-              if (copilotState.agentOrchestrationMap[holder.uuid]?.includes(agent.id)) {
-                return {
-                  holder_url: holder.url,
-                  id: agent.id,
-                  name: agent.name,
-                  description: agent.description,
-                  features: toFeatureKeys(agent.features),
-                };
-              }
-
-              if (copilotState.selectedCopilot?.id === agent.id) {
-                return {
-                  holder_url: "local",
-                  id: agent.id,
-                  name: agent.name,
-                  description: agent.description,
-                  features: toFeatureKeys(agent.features),
-                };
-              }
-
-              return null;
-            }),
-          )
-          .filter(Boolean)
-      : undefined;
-
     const currentDashboardInfo: DashboardInfoT =
       pageContext === "dashboard"
         ? getDashboardInfo(currentDashboardId, innerTab)
@@ -133,6 +88,7 @@ export function useWorkspaceBridgeSnapshot() {
         is_active: item.index === currentDashboardId,
         widget_count: item.data?.widgets?.length || 0,
         tab_count: getDashboardTabCount(item),
+        locked: item.data?.locked === true,
       }))
       .sort((a, b) => {
         if (a.is_active !== b.is_active) {
@@ -143,7 +99,6 @@ export function useWorkspaceBridgeSnapshot() {
       });
 
     const workspaceState = {
-      agents: workspaceAgents as WorkspaceStateT["agents"],
       current_dashboard_uuid: currentDashboardId || undefined,
       current_dashboard_info: currentDashboardInfo,
       current_page_context: pageContext,
@@ -154,8 +109,6 @@ export function useWorkspaceBridgeSnapshot() {
     const enabledOptions = new Set<string>();
 
     if (features["widget-global-search"]) enabledOptions.add("widget-global-search");
-    if (features["agent-orchestration"] && copilotState.orchestrationModeEnabled)
-      enabledOptions.add("agent-orchestration");
     if (features["mcp-tools"] && mcpToolsState.getEnabledToolCount() > 0)
       enabledOptions.add("mcp-tools");
 
@@ -174,8 +127,15 @@ export function useWorkspaceBridgeSnapshot() {
       }
     }
 
+    const access = useAccessStore.getState().access;
+
     return {
       generated_at: Date.now(),
+      access: {
+        user_type: access?.user_type ?? null,
+        may_add_connections: canAddConnections(access),
+        can_share: canShare(access),
+      },
       workspace_state: workspaceState,
       workspace_options: Array.from(enabledOptions),
       dashboards,

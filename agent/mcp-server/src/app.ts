@@ -1,4 +1,4 @@
-import { createMcpHandler, McpServer, type ToolCallback } from "@modelcontextprotocol/server";
+import { createMcpHandler, McpServer, type ToolAnnotations, type ToolCallback } from "@modelcontextprotocol/server";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { z, type ZodRawShape } from "zod";
@@ -107,11 +107,6 @@ import {
   getParamsOptionsDescription,
 } from "./tools/workspace/get-params-options.ts";
 import {
-  assignTasksToAgentsSchema,
-  assignTasksToAgentsHandler,
-  assignTasksToAgentsDescription,
-} from "./tools/workspace/assign-tasks-to-agents.ts";
-import {
   getSkillContentSchema,
   getSkillContentHandler,
   getSkillContentDescription,
@@ -126,6 +121,61 @@ import {
   manageAppsHandler,
   manageAppsDescription,
 } from "./tools/workspace/manage-apps.ts";
+import {
+  listMcpServersSchema,
+  listMcpServersHandler,
+  listMcpServersDescription,
+} from "./tools/workspace/list-mcp-servers.ts";
+import {
+  saveMcpServerSchema,
+  saveMcpServerHandler,
+  saveMcpServerDescription,
+} from "./tools/workspace/save-mcp-server.ts";
+import {
+  removeMcpServersSchema,
+  removeMcpServersHandler,
+  removeMcpServersDescription,
+} from "./tools/workspace/remove-mcp-servers.ts";
+import {
+  searchMcpToolsSchema,
+  searchMcpToolsHandler,
+  searchMcpToolsDescription,
+} from "./tools/workspace/search-mcp-tools.ts";
+import {
+  callMcpToolSchema,
+  callMcpToolHandler,
+  callMcpToolDescription,
+} from "./tools/workspace/call-mcp-tool.ts";
+import {
+  listSkillsSchema,
+  listSkillsHandler,
+  listSkillsDescription,
+} from "./tools/workspace/list-skills.ts";
+import {
+  saveSkillSchema,
+  saveSkillHandler,
+  saveSkillDescription,
+} from "./tools/workspace/save-skill.ts";
+import {
+  deleteSkillsSchema,
+  deleteSkillsHandler,
+  deleteSkillsDescription,
+} from "./tools/workspace/delete-skills.ts";
+import {
+  listPromptsSchema,
+  listPromptsHandler,
+  listPromptsDescription,
+} from "./tools/workspace/list-prompts.ts";
+import {
+  savePromptSchema,
+  savePromptHandler,
+  savePromptDescription,
+} from "./tools/workspace/save-prompt.ts";
+import {
+  deletePromptsSchema,
+  deletePromptsHandler,
+  deletePromptsDescription,
+} from "./tools/workspace/delete-prompts.ts";
 
 interface McpFeatures {
   documents: boolean;
@@ -149,13 +199,30 @@ function tool<Shape extends ZodRawShape>(
   schema: Shape,
   handler: ToolCallback<z.ZodObject<Shape>>,
   scoped = false,
+  annotations?: ToolAnnotations,
 ): Tool {
   return {
     name,
     group,
     scoped,
-    register: (mcp) => void mcp.registerTool(name, { description, inputSchema: z.object(schema) }, handler),
+    register: (mcp) =>
+      void mcp.registerTool(name, { description, inputSchema: z.object(schema), ...(annotations && { annotations }) }, handler),
   };
+}
+
+const READ: ToolAnnotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+const WRITE: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const DESTRUCTIVE: ToolAnnotations = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
+const OPEN_WORLD: ToolAnnotations = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
+
+function workspaceTool<Shape extends ZodRawShape>(
+  name: string,
+  description: string,
+  schema: Shape,
+  handler: ToolCallback<z.ZodObject<Shape>>,
+  annotations: ToolAnnotations,
+): Tool {
+  return tool("workspace", name, description, schema, handler, false, annotations);
 }
 
 export const TOOLS: readonly Tool[] = [
@@ -185,24 +252,34 @@ export const TOOLS: readonly Tool[] = [
     observed("list_documents", requireScope(listDocumentsHandler)),
     true,
   ),
-  tool("workspace", "get_workspace_snapshot", getWorkspaceSnapshotDescription, getWorkspaceSnapshotSchema, getWorkspaceSnapshotHandler),
-  tool("workspace", "list_available_widgets", listAvailableWidgetsDescription, listAvailableWidgetsSchema, listAvailableWidgetsHandler),
-  tool("workspace", "get_widget_schema", getWidgetSchemaDescription, getWidgetSchemaSchema, getWidgetSchemaHandler),
-  tool("workspace", "read_widget", readWidgetDescription, readWidgetSchema, readWidgetHandler),
-  tool("workspace", "delete_widget", deleteWidgetDescription, deleteWidgetSchema, deleteWidgetHandler),
-  tool("workspace", "manage_dashboard", manageDashboardDescription, manageDashboardSchema, manageDashboardHandler),
-  tool("workspace", "navigate_workspace", navigateWorkspaceDescription, navigateWorkspaceSchema, navigateWorkspaceHandler),
-  tool("workspace", "manage_navigation_bar", manageNavigationBarDescription, manageNavigationBarSchema, manageNavigationBarHandler),
-  tool("workspace", "create_widget", createWidgetDescription, createWidgetSchema, createWidgetHandler),
-  tool("workspace", "update_widget", updateWidgetDescription, updateWidgetSchema, updateWidgetHandler),
-  tool("workspace", "update_widget_layout", updateWidgetLayoutDescription, updateWidgetLayoutSchema, updateWidgetLayoutHandler),
-  tool("workspace", "add_generative_widget", addGenerativeWidgetDescription, addGenerativeWidgetSchema, addGenerativeWidgetHandler),
-  tool("workspace", "get_widget_data", getWidgetDataDescription, getWidgetDataSchema, getWidgetDataHandler),
-  tool("workspace", "get_params_options", getParamsOptionsDescription, getParamsOptionsSchema, getParamsOptionsHandler),
-  tool("workspace", "assign_tasks_to_agents", assignTasksToAgentsDescription, assignTasksToAgentsSchema, assignTasksToAgentsHandler),
-  tool("workspace", "get_skill_content", getSkillContentDescription, getSkillContentSchema, getSkillContentHandler),
-  tool("workspace", "manage_backends", manageBackendsDescription, manageBackendsSchema, manageBackendsHandler),
-  tool("workspace", "manage_apps", manageAppsDescription, manageAppsSchema, manageAppsHandler),
+  workspaceTool("get_workspace_snapshot", getWorkspaceSnapshotDescription, getWorkspaceSnapshotSchema, getWorkspaceSnapshotHandler, READ),
+  workspaceTool("list_available_widgets", listAvailableWidgetsDescription, listAvailableWidgetsSchema, listAvailableWidgetsHandler, READ),
+  workspaceTool("get_widget_schema", getWidgetSchemaDescription, getWidgetSchemaSchema, getWidgetSchemaHandler, READ),
+  workspaceTool("read_widget", readWidgetDescription, readWidgetSchema, readWidgetHandler, READ),
+  workspaceTool("delete_widget", deleteWidgetDescription, deleteWidgetSchema, deleteWidgetHandler, DESTRUCTIVE),
+  workspaceTool("manage_dashboard", manageDashboardDescription, manageDashboardSchema, manageDashboardHandler, WRITE),
+  workspaceTool("navigate_workspace", navigateWorkspaceDescription, navigateWorkspaceSchema, navigateWorkspaceHandler, WRITE),
+  workspaceTool("manage_navigation_bar", manageNavigationBarDescription, manageNavigationBarSchema, manageNavigationBarHandler, DESTRUCTIVE),
+  workspaceTool("create_widget", createWidgetDescription, createWidgetSchema, createWidgetHandler, WRITE),
+  workspaceTool("update_widget", updateWidgetDescription, updateWidgetSchema, updateWidgetHandler, WRITE),
+  workspaceTool("update_widget_layout", updateWidgetLayoutDescription, updateWidgetLayoutSchema, updateWidgetLayoutHandler, WRITE),
+  workspaceTool("add_generative_widget", addGenerativeWidgetDescription, addGenerativeWidgetSchema, addGenerativeWidgetHandler, WRITE),
+  workspaceTool("get_widget_data", getWidgetDataDescription, getWidgetDataSchema, getWidgetDataHandler, READ),
+  workspaceTool("get_params_options", getParamsOptionsDescription, getParamsOptionsSchema, getParamsOptionsHandler, READ),
+  workspaceTool("get_skill_content", getSkillContentDescription, getSkillContentSchema, getSkillContentHandler, READ),
+  workspaceTool("manage_backends", manageBackendsDescription, manageBackendsSchema, manageBackendsHandler, DESTRUCTIVE),
+  workspaceTool("manage_apps", manageAppsDescription, manageAppsSchema, manageAppsHandler, WRITE),
+  workspaceTool("list_mcp_servers", listMcpServersDescription, listMcpServersSchema, listMcpServersHandler, READ),
+  workspaceTool("save_mcp_server", saveMcpServerDescription, saveMcpServerSchema, saveMcpServerHandler, WRITE),
+  workspaceTool("remove_mcp_servers", removeMcpServersDescription, removeMcpServersSchema, removeMcpServersHandler, DESTRUCTIVE),
+  workspaceTool("search_mcp_tools", searchMcpToolsDescription, searchMcpToolsSchema, searchMcpToolsHandler, READ),
+  workspaceTool("call_mcp_tool", callMcpToolDescription, callMcpToolSchema, callMcpToolHandler, OPEN_WORLD),
+  workspaceTool("list_skills", listSkillsDescription, listSkillsSchema, listSkillsHandler, READ),
+  workspaceTool("save_skill", saveSkillDescription, saveSkillSchema, saveSkillHandler, WRITE),
+  workspaceTool("delete_skills", deleteSkillsDescription, deleteSkillsSchema, deleteSkillsHandler, DESTRUCTIVE),
+  workspaceTool("list_prompts", listPromptsDescription, listPromptsSchema, listPromptsHandler, READ),
+  workspaceTool("save_prompt", savePromptDescription, savePromptSchema, savePromptHandler, WRITE),
+  workspaceTool("delete_prompts", deletePromptsDescription, deletePromptsSchema, deletePromptsHandler, DESTRUCTIVE),
 ];
 
 const PROMPT_NAMES = ["workspace_tool_usage", "workspace_session_context"] as const;

@@ -575,7 +575,6 @@ export interface AIMessage extends BaseMessage {
 export interface SystemMessage extends BaseMessage {
   role: "system";
   content: SystemSSEContent;
-  orchestrationModeEnabled?: boolean;
 }
 
 interface ToolMessageBase extends BaseMessage {
@@ -645,13 +644,6 @@ interface CopilotState {
   questionsHistory: string[];
   selectedCopilot: Copilot | null;
   setSelectedCopilot: (copilot: Copilot | null) => void;
-  orchestrationModeEnabled: boolean;
-  setOrchestrationModeEnabled: (enabled: boolean) => void;
-  agentOrchestrationMap: Record<string, string[]>;
-  clearAgentOrchestrationMap: () => void;
-  toggleAgentOrchestration: (holderId: string, copilotId: string) => void;
-  enableAgentOrchestration: (holderId: string, copilotId: string) => void;
-  disableAgentOrchestration: (holderId: string, copilotId: string) => void;
   setCopilotById: (copilotId: string) => void;
   externalCopilotHolders: ExternalCopilotHolder[];
   setExternalCopilotHolders: (holders: ExternalCopilotHolder[]) => void;
@@ -1212,42 +1204,6 @@ export const useCopilotStore = createWithEqualityFn<CopilotState>()(
           get().selectedModelByAgent[agentId],
         selectedCopilot: aiCopilotDefaultCopilotFF ? getDefaultCopilot() : null,
         setSelectedCopilot: (copilot) => set({ selectedCopilot: copilot }),
-        orchestrationModeEnabled: false,
-        setOrchestrationModeEnabled: (enabled) =>
-          set({ orchestrationModeEnabled: enabled }),
-        agentOrchestrationMap: {},
-        clearAgentOrchestrationMap: () => set({ agentOrchestrationMap: {} }),
-        enableAgentOrchestration: (holderId, agentId) => {
-          const { agentOrchestrationMap } = get();
-          if (agentOrchestrationMap[holderId]?.includes(agentId)) return;
-          set({
-            agentOrchestrationMap: {
-              ...agentOrchestrationMap,
-              [holderId]: [...(agentOrchestrationMap[holderId] || []), agentId],
-            },
-          });
-        },
-        disableAgentOrchestration: (holderId, agentId) => {
-          const { agentOrchestrationMap } = get();
-          if (!agentOrchestrationMap[holderId]?.includes(agentId)) return;
-          const newEnabledIds = (agentOrchestrationMap[holderId] || []).filter(
-            (id) => id !== agentId,
-          );
-          set({
-            agentOrchestrationMap: {
-              ...agentOrchestrationMap,
-              [holderId]: newEnabledIds,
-            },
-          });
-        },
-        toggleAgentOrchestration: (holderId, agentId) => {
-          const { agentOrchestrationMap } = get();
-          if (agentOrchestrationMap[holderId]?.includes(agentId)) {
-            get().disableAgentOrchestration(holderId, agentId);
-          } else {
-            get().enableAgentOrchestration(holderId, agentId);
-          }
-        },
         setCopilotById: (copilotId) => {
           const { externalCopilotHolders, setSelectedCopilot } = get();
           if (copilotId === "default-copilot")
@@ -1576,7 +1532,6 @@ export const useCopilotStore = createWithEqualityFn<CopilotState>()(
             isButtonTriggered: state.isButtonTriggered,
             customFeatureStates: state.customFeatureStates,
             selectedModelByAgent: state.selectedModelByAgent,
-            agentOrchestrationMap: state.agentOrchestrationMap,
           };
         },
         onRehydrateStorage: () => (state) => {
@@ -1598,19 +1553,6 @@ export const useCopilotStore = createWithEqualityFn<CopilotState>()(
               }),
             }));
 
-            for (const [holderId, agentIds] of Object.entries(
-              state.agentOrchestrationMap || {},
-            )) {
-              const holder = validatedHolders.find((h) => h.uuid === holderId);
-              if (holder) {
-                const validAgentIds = agentIds.filter((id) =>
-                  holder.copilots.some((c) => c.id === id),
-                );
-                state.agentOrchestrationMap[holderId] = validAgentIds;
-              } else {
-                delete state.agentOrchestrationMap[holderId];
-              }
-            }
             state?.setExternalCopilotHolders(validatedHolders);
           }
         },

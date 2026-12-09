@@ -17,7 +17,6 @@ describe("SSE_BRIDGE_COMMANDS", () => {
     expect([...SSE_BRIDGE_COMMANDS].sort()).toEqual([
       "add_generative_widget",
       "add_widget_to_dashboard",
-      "assign_tasks_to_agents",
       "get_params_options",
       "manage_navigation_bar",
       "update_widget_in_dashboard",
@@ -109,20 +108,6 @@ describe("normalizeBridgeArgs", () => {
   it("manage_navigation_bar: passes through unchanged", () => {
     const input = { operation: "create", tabs: [{ name: "Overview" }] };
     expect(normalizeBridgeArgs("manage_navigation_bar", input)).toEqual(input);
-  });
-
-  it("assign_tasks_to_agents: passes through unchanged", () => {
-    const input = {
-      task_requests: [
-        {
-          id: "t-1",
-          description: "Analyze AAPL",
-          assigned_holder_url: "https://agents.example.com",
-          assigned_agent_id: "agent-1",
-        },
-      ],
-    };
-    expect(normalizeBridgeArgs("assign_tasks_to_agents", input)).toEqual(input);
   });
 
   it("unknown command: passes through unchanged", () => {

@@ -151,7 +151,6 @@ function useStreamResponse() {
     removeMessages: s.removeMessages,
     getCurrentChat: s.getCurrentChat,
     getChat: s.getChat,
-    orchestrationModeEnabled: s.orchestrationModeEnabled,
     updateCopilotLabelAndSetTitleNeedsUpdate:
       s.updateCopilotLabelAndSetTitleNeedsUpdate,
   }));
@@ -166,7 +165,6 @@ function useStreamResponse() {
     getParamOptions,
     addWidgetToDashboard,
     updateWidgetInDashboard,
-    assignTasksToAgents,
     addGenerativeWidget,
   } = useFunctionCall();
   const manageNavigationBar = useManageNavigationBar();
@@ -436,73 +434,6 @@ function useStreamResponse() {
       const { functionCallSpec, xHeaders, abortSignal, incomingMessage } = props;
       copilot.makeLastMessageFC(xHeaders.chatUuid);
 
-      const forwardMessageToAi = async (
-        message: string,
-        fromAgentId: string,
-        targetAgent?: Copilot,
-      ) => {
-        checkTurn(xHeaders, abortSignal);
-        copilot.addMessage(
-          {
-            role: "ai",
-            content: message,
-            copilotId: fromAgentId,
-            timestamp: Date.now(),
-          },
-          xHeaders.chatUuid,
-        );
-
-        const { queryUrl, init, selectedSkills } = await getQueryFetchParams({
-          incomingMessage: message,
-          chatUuid: xHeaders.chatUuid,
-          abortSignal,
-          targetAgent,
-        });
-
-        const response = await fetchAgent(queryUrl, init);
-
-        if (!response.ok) throw new Error(response.statusText);
-
-        const contentType = response.headers.get("content-type");
-
-        if (targetAgent && !contentType?.includes("text/event-stream")) {
-          try {
-            const jsonResponse = await response.json();
-            checkTurn(xHeaders, abortSignal);
-
-            copilot.addMessage(
-              {
-                role: "ai",
-                content: JSON.stringify(jsonResponse),
-                copilotId: targetAgent.id,
-                timestamp: Date.now() + 1,
-              },
-              xHeaders.chatUuid,
-            );
-            return;
-          } catch (e) {
-            throw new Error(
-              `Failed to process agent response: ${e instanceof Error ? e.message : String(e)}`,
-            );
-          }
-        }
-
-        const reader = response.body?.getReader();
-        if (!isReadableStream(reader))
-          throw new Error("Invalid response from getWidgetDataFunction");
-        return await processStream(
-          {
-            ...xHeaders,
-            selectedSkills,
-            usedPersonalOpenAiKey: responseBilling(response),
-          },
-          reader,
-          abortSignal,
-          incomingMessage,
-          targetAgent,
-        );
-      };
-
       switch (functionCallSpec.function) {
         case "get_widget_data":
         case "get_extra_widget_data": {
@@ -529,20 +460,6 @@ function useStreamResponse() {
             functionCallSpec.input_arguments.data_sources || [],
           );
           return await submitFunctionCallResponse(props, results);
-        }
-        case "assign_tasks_to_agents": {
-          const results = await assignTasksToAgents(
-            functionCallSpec.input_arguments.task_requests || [],
-            forwardMessageToAi,
-          );
-          const expectDirectResponse =
-            functionCallSpec.extra_state?.expect_direct_response &&
-            results.every((val) => val.status === "success");
-
-          return await submitFunctionCallResponse(
-            props,
-            expectDirectResponse ? [] : results,
-          );
         }
         case "execute_agent_tool": {
           const { server_id, tool_name, parameters } = functionCallSpec.input_arguments;
@@ -638,9 +555,6 @@ function useStreamResponse() {
       addGenerativeWidget,
       getSkillBySlug,
       createSkillFromConversation,
-      getFunctionCallFetchParams,
-      getQueryFetchParams,
-      processStream,
       submitFunctionCallResponse,
     ],
   );
@@ -701,7 +615,6 @@ function useStreamResponse() {
               role: "system",
               content: content,
               copilotId,
-              orchestrationModeEnabled: copilot.orchestrationModeEnabled,
               timestamp: Date.now() + 1,
             },
             xHeaders.chatUuid,

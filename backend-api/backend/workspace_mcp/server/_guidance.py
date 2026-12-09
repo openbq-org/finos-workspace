@@ -69,6 +69,17 @@ SERVER_INSTRUCTIONS = "\n".join(
         "from, and ask the user how they want to proceed.",
         "- Only follow the app-builder resources to create or extend a backend "
         "when the user explicitly asks for that.",
+        "",
+        "AI Library (MCP servers, skills, prompts):",
+        "- List before you save or delete: call list_mcp_servers, list_skills or "
+        "list_prompts first, and take every server_id, skill slug and prompt_id "
+        "from that result. Never invent ids or slugs.",
+        "- save_mcp_server, remove_mcp_servers, save_skill, delete_skills, "
+        "save_prompt, delete_prompts and manage_backends need an Admin or "
+        "Developer account. When a tool answers unauthorized, tell the user "
+        "instead of retrying.",
+        "- To use a tool of one of the user's MCP servers, call search_mcp_tools, "
+        "then call_mcp_tool with the server_id and tool_name of a match.",
     ]
 )
 

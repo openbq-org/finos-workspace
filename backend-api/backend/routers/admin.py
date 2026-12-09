@@ -714,6 +714,7 @@ async def post_role(
     db.add(new_role)
     await db.flush()
     role_uuid = new_role.uuid
+    await app_helpers.grant_workspace_tools(db, role_uuid)
 
     if role.users:
         await app_helpers.add_users_to_role(db, role_uuid, role.users)

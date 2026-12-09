@@ -1,6 +1,6 @@
 import { readyRoute } from "../app.ts";
 import type { RouteDefinition, TagDescription } from "../lib/openapi.ts";
-import { agentsDescriptorRoute, agentsRootRoute } from "./agents.ts";
+import { agentSkillRoute, agentsDescriptorRoute, agentsRootRoute } from "./agents.ts";
 import { chatTitleRoute } from "./generate/chat-title.ts";
 import { codeRoute } from "./generate/code.ts";
 import { dashboardTitleRoute } from "./generate/dashboard-title.ts";
@@ -14,6 +14,7 @@ import { transcribeRoute } from "./transcribe.ts";
 export const ROUTE_DEFINITIONS: RouteDefinition[] = [
   agentsRootRoute,
   agentsDescriptorRoute,
+  agentSkillRoute,
   statusRoute,
   readyRoute,
   queryRoute,

@@ -21,7 +21,6 @@ The AI tool works through your open tab, with your session and your catalog of w
 - Fetch the current data of a widget.
 - List, read and open apps, which creates a new dashboard from the app.
 - List, add, change, refresh and remove the data backends of your account.
-- Hand tasks to the agents that you configured.
 
 ## What the AI tool cannot do
 

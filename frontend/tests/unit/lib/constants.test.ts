@@ -38,7 +38,6 @@ describe("getDefaultCopilot", () => {
     expect(copilot.features?.["widget-dashboard-select"]).toBe(true);
     expect(copilot.features?.["widget-global-search"]).toBe(true);
     expect(copilot.features?.["mcp-tools"]).toBe(true);
-    expect(copilot.features?.["agent-orchestration"]).toBe(true);
   });
 
   it("includes workspace-web-search", () => {

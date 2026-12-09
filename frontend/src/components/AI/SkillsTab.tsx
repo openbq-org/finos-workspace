@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { useDebounceValue } from "usehooks-ts";
 import { deleteUserSkills } from "~/api/auth.api";
-import { AgentSkillCard, SkillCard } from "~/components/AI/SkillCard";
+import { SkillCard } from "~/components/AI/SkillCard";
 import { Button } from "~/components/ds/atoms/Button";
 import { ConfirmDialog } from "~/components/ds/dialogs/ConfirmDialog";
 import SearchResultsNotFound from "~/components/General/SearchResultsNotFound";
@@ -14,7 +14,6 @@ import {
   TabPageToolbar,
 } from "~/components/shared/TabPage";
 import { useStateReducer } from "~/hooks/useStateReducer";
-import { useShallowCopilotStore } from "~/lib/state/copilot";
 import { useShallowSkillsLibraryStore } from "~/lib/state/skillsLibrary";
 
 type SkillsTabState = {
@@ -43,7 +42,6 @@ export function SkillsTab() {
       updateSkills: s.updateSkills,
     }),
   );
-  const agent = useShallowCopilotStore((s) => s.selectedCopilot);
 
   const handleDelete = useCallback((id: string) => {
     dispatch({ deleteSkillId: id });
@@ -122,35 +120,6 @@ export function SkillsTab() {
     () => skills.filter((skill) => !skill.pluginName),
     [skills],
   );
-  const pluginSkills = useMemo(
-    () => skills.filter((skill) => skill.pluginName),
-    [skills],
-  );
-
-  const agentSkills = useMemo(() => {
-    const ownSlugs = new Set(skills.map((skill) => skill.slug));
-    return (agent?.skills ?? []).filter((skill) => !ownSlugs.has(skill.slug));
-  }, [agent?.skills, skills]);
-
-  const filteredAgentSkills = useMemo(() => {
-    if (!debouncedFilter) return agentSkills;
-    const searchTerm = debouncedFilter.toLowerCase();
-    return agentSkills.filter(
-      (skill) =>
-        skill.slug.toLowerCase().includes(searchTerm) ||
-        skill.description.toLowerCase().includes(searchTerm),
-    );
-  }, [agentSkills, debouncedFilter]);
-
-  const filteredPluginSkills = useMemo(() => {
-    if (!debouncedFilter) return pluginSkills;
-    const searchTerm = debouncedFilter.toLowerCase();
-    return pluginSkills.filter(
-      (skill) =>
-        skill.slug.toLowerCase().includes(searchTerm) ||
-        skill.description.toLowerCase().includes(searchTerm),
-    );
-  }, [pluginSkills, debouncedFilter]);
 
   const filteredSkills = useMemo(() => {
     if (!debouncedFilter) return ownSkills;
@@ -195,9 +164,7 @@ export function SkillsTab() {
         </TabPageToolbar>
 
         <div className="flex flex-col gap-4">
-          {filteredSkills.length === 0 &&
-          filteredAgentSkills.length === 0 &&
-          filteredPluginSkills.length === 0 ? (
+          {filteredSkills.length === 0 ? (
             debouncedFilter ? (
               <SearchResultsNotFound
                 extraClassName="rounded-lg bg-general-bg-primary p-12 h-[200px]"
@@ -222,20 +189,6 @@ export function SkillsTab() {
             <div>
               <hr className="mt-2 border-surface-divider" />
               <div className="flex flex-col">
-                {filteredAgentSkills.map((skill) => (
-                  <AgentSkillCard
-                    key={`agent-skill-card-${skill.slug}`}
-                    skill={skill}
-                    agentName={agent?.name ?? "the agent"}
-                  />
-                ))}
-                {filteredPluginSkills.map((skill) => (
-                  <AgentSkillCard
-                    key={`plugin-skill-card-${skill.id}`}
-                    skill={skill}
-                    agentName={skill.pluginName ?? "a plugin"}
-                  />
-                ))}
                 {filteredSkills.map((skill) => (
                   <SkillCard
                     key={`skill-card-${skill.id}`}

@@ -104,6 +104,17 @@ const DISCOVERY_WORKFLOW =
   "inner_tab or move an existing widget with update_widget_layout. Do not assume " +
   "add_generative_widget inner_tab creates the tab.";
 
+export const WRITE_ACCESS_NOTE =
+  "Needs an Admin or Developer account; for any other account the workspace refuses the call with unauthorized.";
+
+const LIBRARY_GUIDANCE =
+  "Library tools: list before you save. Call list_mcp_servers, list_skills or " +
+  "list_prompts first, and edit an entry with the id or slug they return; never " +
+  "invent a server_id, slug or prompt_id. save_mcp_server, remove_mcp_servers, " +
+  "save_skill, delete_skills, save_prompt and delete_prompts need an Admin or " +
+  "Developer account. To use a tool of a connected MCP server, call " +
+  "search_mcp_tools, then call_mcp_tool with the server_id and tool_name of a match.";
+
 export const SERVER_INSTRUCTIONS = [
   "Expose the active FINOS Workspace browser session as MCP tools.",
   "All tools require a running local FINOS Workspace browser bridge.",
@@ -118,6 +129,7 @@ export const SERVER_INSTRUCTIONS = [
   CREATE_DASHBOARD_GUIDANCE,
   LAYOUT_GUIDANCE,
   DISCOVERY_WORKFLOW,
+  LIBRARY_GUIDANCE,
   "Provide dashboard_id explicitly when operating on a dashboard other than " +
     "the current FINOS Workspace route.",
 ].join(" ");

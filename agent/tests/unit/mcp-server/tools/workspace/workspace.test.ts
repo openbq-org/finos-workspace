@@ -56,8 +56,24 @@ const {
   navigateWorkspaceSchema,
   addGenerativeWidgetHandler,
   addGenerativeWidgetSchema,
-  assignTasksToAgentsHandler,
-  assignTasksToAgentsSchema,
+  listMcpServersHandler,
+  saveMcpServerHandler,
+  saveMcpServerSchema,
+  removeMcpServersHandler,
+  removeMcpServersSchema,
+  searchMcpToolsHandler,
+  callMcpToolHandler,
+  callMcpToolSchema,
+  listSkillsHandler,
+  saveSkillHandler,
+  saveSkillSchema,
+  deleteSkillsHandler,
+  deleteSkillsSchema,
+  listPromptsHandler,
+  savePromptHandler,
+  savePromptSchema,
+  deletePromptsHandler,
+  deletePromptsSchema,
 } = await (async () => {
   const [
     snapshot,
@@ -77,7 +93,17 @@ const {
     apps,
     navigate,
     addGen,
-    assign,
+    listServers,
+    saveServer,
+    removeServers,
+    searchTools,
+    callTool,
+    listSkills,
+    saveSkill,
+    deleteSkills,
+    listPrompts,
+    savePrompt,
+    deletePrompts,
   ] = await Promise.all([
     import(`${TOOLS}/get-workspace-snapshot.ts`),
     import(`${TOOLS}/get-skill-content.ts`),
@@ -96,7 +122,17 @@ const {
     import(`${TOOLS}/manage-apps.ts`),
     import(`${TOOLS}/navigate-workspace.ts`),
     import(`${TOOLS}/add-generative-widget.ts`),
-    import(`${TOOLS}/assign-tasks-to-agents.ts`),
+    import(`${TOOLS}/list-mcp-servers.ts`),
+    import(`${TOOLS}/save-mcp-server.ts`),
+    import(`${TOOLS}/remove-mcp-servers.ts`),
+    import(`${TOOLS}/search-mcp-tools.ts`),
+    import(`${TOOLS}/call-mcp-tool.ts`),
+    import(`${TOOLS}/list-skills.ts`),
+    import(`${TOOLS}/save-skill.ts`),
+    import(`${TOOLS}/delete-skills.ts`),
+    import(`${TOOLS}/list-prompts.ts`),
+    import(`${TOOLS}/save-prompt.ts`),
+    import(`${TOOLS}/delete-prompts.ts`),
   ]);
   return {
     getWorkspaceSnapshotHandler: snapshot.getWorkspaceSnapshotHandler,
@@ -129,10 +165,27 @@ const {
     navigateWorkspaceSchema: navigate.navigateWorkspaceSchema,
     addGenerativeWidgetHandler: addGen.addGenerativeWidgetHandler,
     addGenerativeWidgetSchema: addGen.addGenerativeWidgetSchema,
-    assignTasksToAgentsHandler: assign.assignTasksToAgentsHandler,
-    assignTasksToAgentsSchema: assign.assignTasksToAgentsSchema,
+    listMcpServersHandler: listServers.listMcpServersHandler,
+    saveMcpServerHandler: saveServer.saveMcpServerHandler,
+    saveMcpServerSchema: saveServer.saveMcpServerSchema,
+    removeMcpServersHandler: removeServers.removeMcpServersHandler,
+    removeMcpServersSchema: removeServers.removeMcpServersSchema,
+    searchMcpToolsHandler: searchTools.searchMcpToolsHandler,
+    callMcpToolHandler: callTool.callMcpToolHandler,
+    callMcpToolSchema: callTool.callMcpToolSchema,
+    listSkillsHandler: listSkills.listSkillsHandler,
+    saveSkillHandler: saveSkill.saveSkillHandler,
+    saveSkillSchema: saveSkill.saveSkillSchema,
+    deleteSkillsHandler: deleteSkills.deleteSkillsHandler,
+    deleteSkillsSchema: deleteSkills.deleteSkillsSchema,
+    listPromptsHandler: listPrompts.listPromptsHandler,
+    savePromptHandler: savePrompt.savePromptHandler,
+    savePromptSchema: savePrompt.savePromptSchema,
+    deletePromptsHandler: deletePrompts.deletePromptsHandler,
+    deletePromptsSchema: deletePrompts.deletePromptsSchema,
   };
 })();
+
 
 import { z } from "zod";
 
@@ -564,23 +617,186 @@ describe("add_generative_widget", () => {
   });
 });
 
-describe("assign_tasks_to_agents", () => {
-  it("schema requires task_requests_json", () => {
-    expect(() => z.object(assignTasksToAgentsSchema).parse({})).toThrow();
-  });
+describe("list_mcp_servers", () => {
+  it("sends query, defaulting to null", async () => {
+    await listMcpServersHandler({});
+    expect(lastCmd()).toEqual({ command: "list_mcp_servers", query: null });
 
-  it("forwards task_requests when JSON parses as a list", async () => {
-    await assignTasksToAgentsHandler({
-      task_requests_json: '[{"id":"t1","description":"d","assigned_holder_url":"u","assigned_agent_id":"a"}]',
-    });
-    const cmd = lastCmd<{ task_requests: Array<Record<string, unknown>> }>();
-    expect(cmd.command).toBe("assign_tasks_to_agents");
-    expect(cmd.task_requests[0].id).toBe("t1");
+    await listMcpServersHandler({ query: "github" });
+    expect(lastCmd().query).toBe("github");
   });
+});
 
-  it("returns json error on malformed input", async () => {
-    const res = await assignTasksToAgentsHandler({ task_requests_json: "not json" });
+describe("save_mcp_server", () => {
+  it("adding needs name and url", async () => {
+    const res = await saveMcpServerHandler({ name: "only-name" });
     expect(lastCommand).toBeNull();
-    expect(res.content[0].text).toContain("task_requests_json");
+    expect(res.content[0].text).toContain("requires name and url");
+  });
+
+  it("adds a server with headers, keeping a null value so the tab deletes that header", async () => {
+    await saveMcpServerHandler({
+      name: "my-backend",
+      url: "http://localhost:8000/mcp",
+      headers_json: '[{"key":"Authorization","value":"Bearer x"},{"key":"X-Old","value":null}]',
+    });
+    expect(lastCmd()).toEqual({
+      command: "save_mcp_server",
+      server_id: null,
+      name: "my-backend",
+      url: "http://localhost:8000/mcp",
+      headers: [
+        { key: "Authorization", value: "Bearer x" },
+        { key: "X-Old", value: null },
+      ],
+      enabled: null,
+    });
+  });
+
+  it("edits by server_id alone and sends headers as null when headers_json is omitted", async () => {
+    await saveMcpServerHandler({ server_id: "srv-1", enabled: false });
+    expect(lastCmd()).toMatchObject({ server_id: "srv-1", name: null, url: null, headers: null, enabled: false });
+  });
+
+  it("refuses headers_json that is not JSON or whose items have no key", async () => {
+    const bad = await saveMcpServerHandler({ server_id: "srv-1", headers_json: "nope" });
+    expect(bad.content[0].text).toContain("headers_json");
+    const keyless = await saveMcpServerHandler({ server_id: "srv-1", headers_json: '[{"value":"v"}]' });
+    expect(keyless.content[0].text).toContain("non-empty string 'key'");
+    expect(lastCommand).toBeNull();
+  });
+
+  it("schema has every field optional", () => {
+    expect(z.object(saveMcpServerSchema).parse({})).toEqual({});
+  });
+});
+
+describe("remove_mcp_servers", () => {
+  it("sends server_ids", async () => {
+    await removeMcpServersHandler({ server_ids: ["a", "b"] });
+    expect(lastCmd()).toEqual({ command: "remove_mcp_servers", server_ids: ["a", "b"] });
+  });
+
+  it("schema takes 1 to 20 ids", () => {
+    const s = z.object(removeMcpServersSchema);
+    expect(() => s.parse({ server_ids: [] })).toThrow();
+    expect(() => s.parse({ server_ids: Array.from({ length: 21 }, (_, i) => `s${i}`) })).toThrow();
+    expect(s.parse({ server_ids: Array.from({ length: 20 }, (_, i) => `s${i}`) }).server_ids).toHaveLength(20);
+  });
+});
+
+describe("search_mcp_tools", () => {
+  it("sends query and server_id, defaulting to null", async () => {
+    await searchMcpToolsHandler({});
+    expect(lastCmd()).toEqual({ command: "search_mcp_tools", query: null, server_id: null });
+
+    await searchMcpToolsHandler({ query: "weather", server_id: "srv-1" });
+    expect(lastCmd()).toMatchObject({ query: "weather", server_id: "srv-1" });
+  });
+});
+
+describe("call_mcp_tool", () => {
+  it("sends the wire command execute_agent_tool with the parsed parameters", async () => {
+    await callMcpToolHandler({ server_id: "srv-1", tool_name: "forecast", parameters_json: '{"city":"Paris"}' });
+    expect(lastCmd()).toEqual({
+      command: "execute_agent_tool",
+      server_id: "srv-1",
+      tool_name: "forecast",
+      parameters: { city: "Paris" },
+    });
+  });
+
+  it("sends empty parameters when parameters_json is omitted", async () => {
+    await callMcpToolHandler({ server_id: "srv-1", tool_name: "ping" });
+    expect(lastCmd().parameters).toEqual({});
+  });
+
+  it("refuses parameters_json that is not a JSON object", async () => {
+    const res = await callMcpToolHandler({ server_id: "srv-1", tool_name: "ping", parameters_json: "[1]" });
+    expect(lastCommand).toBeNull();
+    expect(res.content[0].text).toContain("parameters_json");
+  });
+
+  it("schema needs server_id and tool_name", () => {
+    const s = z.object(callMcpToolSchema);
+    expect(() => s.parse({ tool_name: "ping" })).toThrow();
+    expect(() => s.parse({ server_id: "srv-1", tool_name: "" })).toThrow();
+  });
+});
+
+describe("list_skills", () => {
+  it("sends query, defaulting to null", async () => {
+    await listSkillsHandler({});
+    expect(lastCmd()).toEqual({ command: "list_skills", query: null });
+  });
+});
+
+describe("save_skill", () => {
+  it("sends slug, description and content, defaulting the optional ones to null", async () => {
+    await saveSkillHandler({ slug: "my-skill" });
+    expect(lastCmd()).toEqual({ command: "save_skill", slug: "my-skill", description: null, content: null });
+
+    await saveSkillHandler({ slug: "my-skill", description: "d", content: "# body" });
+    expect(lastCmd()).toMatchObject({ description: "d", content: "# body" });
+  });
+
+  it("schema limits description to 500 and content to 20000 characters", () => {
+    const s = z.object(saveSkillSchema);
+    expect(() => s.parse({})).toThrow();
+    expect(() => s.parse({ slug: "a", description: "x".repeat(501) })).toThrow();
+    expect(() => s.parse({ slug: "a", content: "x".repeat(20001) })).toThrow();
+    expect(s.parse({ slug: "a", description: "x".repeat(500), content: "x".repeat(20000) }).slug).toBe("a");
+  });
+});
+
+describe("delete_skills", () => {
+  it("sends slugs", async () => {
+    await deleteSkillsHandler({ slugs: ["a"] });
+    expect(lastCmd()).toEqual({ command: "delete_skills", slugs: ["a"] });
+  });
+
+  it("schema takes 1 to 20 slugs", () => {
+    const s = z.object(deleteSkillsSchema);
+    expect(() => s.parse({ slugs: [] })).toThrow();
+    expect(() => s.parse({ slugs: Array.from({ length: 21 }, (_, i) => `s${i}`) })).toThrow();
+  });
+});
+
+describe("list_prompts", () => {
+  it("sends query, defaulting to null", async () => {
+    await listPromptsHandler({ query: "earnings" });
+    expect(lastCmd()).toEqual({ command: "list_prompts", query: "earnings" });
+  });
+});
+
+describe("save_prompt", () => {
+  it("sends prompt_id and widgets as null when omitted", async () => {
+    await savePromptHandler({ prompt: "Summarize AAPL" });
+    expect(lastCmd()).toEqual({ command: "save_prompt", prompt_id: null, prompt: "Summarize AAPL", widgets: null });
+  });
+
+  it("edits by prompt_id with widgets", async () => {
+    await savePromptHandler({ prompt_id: "p-1", prompt: "Summarize", widgets: ["w1"] });
+    expect(lastCmd()).toMatchObject({ prompt_id: "p-1", widgets: ["w1"] });
+  });
+
+  it("schema needs a non-empty prompt", () => {
+    const s = z.object(savePromptSchema);
+    expect(() => s.parse({})).toThrow();
+    expect(() => s.parse({ prompt: "" })).toThrow();
+  });
+});
+
+describe("delete_prompts", () => {
+  it("sends prompt_ids", async () => {
+    await deletePromptsHandler({ prompt_ids: ["p-1", "p-2"] });
+    expect(lastCmd()).toEqual({ command: "delete_prompts", prompt_ids: ["p-1", "p-2"] });
+  });
+
+  it("schema takes 1 to 50 ids", () => {
+    const s = z.object(deletePromptsSchema);
+    expect(() => s.parse({ prompt_ids: [] })).toThrow();
+    expect(() => s.parse({ prompt_ids: Array.from({ length: 51 }, (_, i) => `p${i}`) })).toThrow();
+    expect(s.parse({ prompt_ids: Array.from({ length: 50 }, (_, i) => `p${i}`) }).prompt_ids).toHaveLength(50);
   });
 });

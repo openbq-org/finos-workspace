@@ -25,7 +25,7 @@ async def test_mcp_server_uses_sidecar_tool_schema():
     from routers.app.workspace_mcp.asgi import create_workspace_mcp_server
 
     server = create_workspace_mcp_server()
-    tools = {tool.name: tool for tool in await server.list_tools()}
+    tools = {tool.name: tool for tool in await server.list_tools(run_middleware=False)}
     schema = tools["get_widget_schema"].parameters
 
     assert tools["get_widget_schema"].description

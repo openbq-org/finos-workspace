@@ -3,14 +3,22 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { fetchDefaultAgent } from "~/api/auth.api";
 import { getRoleCopilotAccess, putRoleCopilotAccess } from "~/api/entity_roles.api";
+import { getWorkspaceTools } from "~/api/workspaceTools.api";
 import RoleCopilotAccessDialog from "~/components/AdminRoles/RoleCopilotAccessDialog";
 import type { RoleT } from "~/components/AdminRoles/types";
+import { useAuthStore } from "~/lib/state/auth";
 import { useCopilotStore } from "~/lib/state/copilot";
 import { useMcpToolsStore } from "~/lib/state/mcpTools";
+import { resetWorkspaceAgentTools } from "~/lib/state/workspaceTools";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock("~/api/auth.api", () => ({ fetchDefaultAgent: vi.fn() }));
+
+vi.mock("~/api/workspaceTools.api", () => ({
+  getWorkspaceTools: vi.fn(),
+  prepareWorkspaceToolCall: vi.fn(),
+}));
 
 vi.mock("~/api/entity_roles.api", () => ({
   getRoleCopilotAccess: vi.fn(),
@@ -57,6 +65,8 @@ function renderDialog() {
 describe("RoleCopilotAccessDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetWorkspaceAgentTools();
+    useAuthStore.setState({ user: null } as never);
     (putRoleCopilotAccess as Mock).mockResolvedValue({ success: true });
     (fetchDefaultAgent as Mock).mockResolvedValue(undefined);
     useCopilotStore.setState({
@@ -214,6 +224,40 @@ describe("RoleCopilotAccessDialog", () => {
       expect(putRoleCopilotAccess).toHaveBeenCalledWith("role-1", {
         models: [{ agent_id: "custom", model_id: "hidden" }],
         mcp: [{ server_url: "https://gone.example.com/mcp", tool_name: "*" }],
+      }),
+    );
+  });
+
+  it("lists the Workspace Tools so a role can be granted each of them", async () => {
+    useAuthStore.setState({ user: { uuid: "admin-1" } } as never);
+    (getWorkspaceTools as Mock).mockResolvedValue({
+      url: "workspace://tools",
+      tools: [
+        { name: "get_workspace_snapshot", inputSchema: { type: "object" } },
+        { name: "save_skill", inputSchema: { type: "object" } },
+      ],
+    });
+    (getRoleCopilotAccess as Mock).mockResolvedValue({
+      models: [],
+      mcp: [{ server_url: "workspace://tools", tool_name: "get_workspace_snapshot" }],
+    });
+    renderDialog();
+
+    expect(
+      await screen.findByText("Workspace Tools (workspace://tools)"),
+    ).toBeInTheDocument();
+    const snapshot = await screen.findByLabelText("get_workspace_snapshot");
+    await waitFor(() => expect(snapshot).toBeChecked());
+    fireEvent.click(screen.getByLabelText("save_skill"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(putRoleCopilotAccess).toHaveBeenCalledWith("role-1", {
+        models: [],
+        mcp: [
+          { server_url: "workspace://tools", tool_name: "get_workspace_snapshot" },
+          { server_url: "workspace://tools", tool_name: "save_skill" },
+        ],
       }),
     );
   });

@@ -210,21 +210,6 @@ const addGenerativeWidgetInputSchema = z.object({
     ),
 });
 
-const assignTasksToAgentsInputSchema = z.object({
-  task_requests: z
-    .array(
-      z.object({
-        id: z.string().describe("The id of the task."),
-        description: z.string().describe("What the agent has to do."),
-        assigned_holder_url: z.string().optional().describe("The URL of the agent's holder."),
-        assigned_agent_id: z.string().optional().describe("The id of the agent."),
-      }),
-    )
-    .describe(
-      "Tasks shaped like {id, description, assigned_holder_url, assigned_agent_id}.",
-    ),
-});
-
 const navigateWorkspaceInputSchema = z.object({
   operation: z
     .enum(["dashboard", "tab"])
@@ -406,13 +391,6 @@ export const WORKSPACE_BRIDGE_COMMANDS: readonly WorkspaceBridgeCommandSpec[] = 
       "The FINOS Workspace has no table or chart widget: draw a table or chart as an html widget " +
       "(follow the `html-table` / `html-chart` skills).",
     inputSchema: addGenerativeWidgetInputSchema,
-  },
-  {
-    name: "assign_tasks_to_agents",
-    description:
-      "Assign tasks to configured external FINOS Workspace agents. " +
-      "task_requests items shaped like {id, description, assigned_holder_url, assigned_agent_id}.",
-    inputSchema: assignTasksToAgentsInputSchema,
   },
   {
     name: "navigate_workspace",

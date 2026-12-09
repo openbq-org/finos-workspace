@@ -1,7 +1,9 @@
 import { describe, it } from "node:test";
 import { expect } from "expect";
 import {
+  componentSchemaArgs,
   pluginArtifactSchema,
+  runGetComponentSchema,
   runPluginArtifact,
 } from "../../../../../src/agent/tools/plugin-artifact.ts";
 import type { PluginArtifact, PluginArtifactEntry, SSEEvent } from "../../../../../src/protocol/types.ts";
@@ -210,13 +212,67 @@ describe("runPluginArtifact", () => {
 });
 
 describe("pluginArtifactSchema", () => {
-  it("offers only the components of the request, each with what it is for and the data it takes", () => {
+  it("offers only the components of the request, each with what it is for, without their schemas", () => {
     const schema = pluginArtifactSchema([bars, plain]);
     const component = schema.shape.component;
     expect(component.options).toEqual(["chart-kit/bars", "chart-kit/plain"]);
     expect(component.description).toContain("Bars of x labels and y values");
-    expect(component.description).toContain('"required":["rows"]');
-    expect(component.description).toContain("Its config:");
+    expect(component.description).toContain("get_component_schema");
+    expect(component.description).not.toContain('"required":["rows"]');
+    expect(component.description).not.toContain("color");
     expect(schema.safeParse({ component: "chart-kit/pie", name: "S" }).success).toBe(false);
+  });
+
+  it("stays small however large the schemas are", () => {
+    const big = Array.from({ length: 30 }, (_, i) => ({
+      ...bars,
+      widget: `w${i}`,
+      description: "d".repeat(1_000),
+      data_schema: { type: "object", properties: { p: { type: "string", description: "s".repeat(20_000) } } },
+    }));
+    const description = pluginArtifactSchema(big).shape.component.description ?? "";
+    expect(description.length).toBeLessThan(30 * 210 + 200);
+  });
+});
+
+describe("a schema mismatch", () => {
+  it("gives a short schema whole, and points to get_component_schema when the schema is cut", () => {
+    const context = { catalog: [bars], pendingTables: new Map(), artifactQueue: [] as SSEEvent[] };
+    const short = runPluginArtifact({ component: "chart-kit/bars", name: "S", data: {} }, context);
+    expect(short).toContain('"required":["rows"]');
+    expect(short).not.toContain("cut short");
+
+    const long = {
+      ...bars,
+      data_schema: { ...bars.data_schema, description: "z".repeat(5_000) },
+    };
+    const cut = runPluginArtifact({ component: "chart-kit/bars", name: "S", data: {} }, { ...context, catalog: [long] });
+    expect(cut).toContain('cut short; call get_component_schema with "chart-kit/bars"');
+  });
+});
+
+describe("get_component_schema", () => {
+  it("returns the data and config schemas of the one component asked for", () => {
+    const result = JSON.parse(runGetComponentSchema({ component: "chart-kit/bars" }, [bars, plain]));
+    expect(result.component).toBe("chart-kit/bars");
+    expect(result.data_schema).toEqual(bars.data_schema);
+    expect(result.config_schema).toEqual(bars.config_schema);
+  });
+
+  it("leaves out the config schema when the component has none", () => {
+    const result = JSON.parse(runGetComponentSchema({ component: "chart-kit/plain" }, [bars, plain]));
+    expect(result).not.toHaveProperty("config_schema");
+  });
+
+  it("names the available components when asked for an unknown one", () => {
+    const text = runGetComponentSchema({ component: "chart-kit/pie" }, [bars, plain]);
+    expect(text).toContain("unknown component");
+    expect(text).toContain("chart-kit/bars, chart-kit/plain");
+  });
+
+  it("accepts only offered components", () => {
+    const args = componentSchemaArgs([bars, plain]);
+    expect(args.safeParse({ component: "chart-kit/bars" }).success).toBe(true);
+    expect(args.safeParse({ component: "chart-kit/pie" }).success).toBe(false);
   });
 });

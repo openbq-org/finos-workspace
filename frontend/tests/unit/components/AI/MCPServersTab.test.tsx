@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { forwardRef, type ReactNode } from "react";
 import { BrowserRouter } from "react-router-dom";
@@ -54,6 +55,51 @@ vi.mock("sonner", () => ({
     success: mockToastSuccess,
     error: mockToastError,
   },
+}));
+
+const workspace = vi.hoisted(() => ({
+  server: {
+    tools: [] as Array<{
+      name: string;
+      description?: string;
+      inputSchema: { type: "object" };
+      annotations?: { readOnlyHint?: boolean };
+    }>,
+    name: "FINOS Workspace MCP" as string | null,
+    instructions: "Call get_workspace_snapshot first." as string | null,
+    status: "success" as "pending" | "error" | "success",
+  },
+  skills: [] as Array<{
+    id: string;
+    slug: string;
+    description: string;
+    content: string;
+    pluginName?: string;
+  }>,
+  agent: undefined as
+    | undefined
+    | { name: string; skills: Array<{ slug: string; description: string }> },
+}));
+
+vi.mock("~/lib/state/workspaceTools", () => ({
+  useWorkspaceToolsServer: () => workspace.server,
+}));
+
+vi.mock("~/lib/state/skillsLibrary", () => ({
+  useShallowSkillsLibraryStore: (selector: (state: unknown) => unknown) =>
+    selector({ skills: workspace.skills }),
+}));
+
+vi.mock("~/components/AI/hooks/useBuiltinAgentDescriptor", () => ({
+  useBuiltinAgentDescriptor: () => workspace.agent,
+}));
+
+vi.mock("~/api/agentSkills.api", () => ({
+  fetchAgentSkill: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock("~/api/workspaceBridge.api", () => ({
+  getWorkspaceMcpEndpoint: () => "https://workspace.example.com/mcp",
 }));
 
 vi.mock("~/lib/state/mcpTools", () => ({
@@ -159,6 +205,7 @@ const makeServer = (
     url: string;
     enabled: boolean;
     tools: Array<{ id: string; name: string; description?: string; enabled: boolean }>;
+    isDefault: boolean;
   }> = {},
 ) => ({
   id: overrides.id ?? "server-1",
@@ -166,6 +213,7 @@ const makeServer = (
   url: overrides.url ?? "https://mcp.example.com",
   enabled: overrides.enabled ?? true,
   tools: overrides.tools ?? [makeTool()],
+  isDefault: overrides.isDefault ?? false,
 });
 
 const MOCK_SERVERS = [
@@ -247,11 +295,33 @@ function setupStore(
   );
 }
 
+const WORKSPACE_TOOLS = [
+  {
+    name: "update_widget",
+    description: "Change a widget on a dashboard",
+    inputSchema: { type: "object" as const },
+  },
+  {
+    name: "get_workspace_snapshot",
+    description: "Read the open dashboard",
+    inputSchema: { type: "object" as const },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "create_widget",
+    description: "Add a widget",
+    inputSchema: { type: "object" as const },
+  },
+];
+
 const renderMCPServersTab = () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <BrowserRouter>
-      <MCPServersTab />
-    </BrowserRouter>,
+    <QueryClientProvider client={client}>
+      <BrowserRouter>
+        <MCPServersTab />
+      </BrowserRouter>
+    </QueryClientProvider>,
   );
 };
 
@@ -260,6 +330,14 @@ describe("MCPServersTab", () => {
     vi.clearAllMocks();
     setupStore();
     setAccess({ user_type: "Developer" });
+    workspace.server = {
+      tools: WORKSPACE_TOOLS,
+      name: "FINOS Workspace MCP",
+      instructions: "Call get_workspace_snapshot first.",
+      status: "success",
+    };
+    workspace.skills = [];
+    workspace.agent = undefined;
   });
 
   describe("Empty state", () => {
@@ -715,6 +793,30 @@ describe("MCPServersTab", () => {
         "Alpha Server deleted successfully",
       );
     });
+
+    it("shows a default server of the deployment as Default, with no edit or delete control", async () => {
+      setupStore(
+        [
+          makeServer({
+            id: "agent-tools",
+            name: "Agent Tools",
+            url: "http://agent-mcp:8787/mcp",
+            enabled: true,
+            isDefault: true,
+          }),
+        ],
+        { "agent-tools": makeConnectionReady() },
+      );
+      await renderMCPServersTab();
+
+      const row = within(
+        required(screen.getByText("Agent Tools").closest(".border-b") as HTMLElement),
+      );
+      expect(row.getByText("Default")).toBeInTheDocument();
+      expect(row.queryByTitle("Edit")).not.toBeInTheDocument();
+      expect(row.queryByTitle("Delete")).not.toBeInTheDocument();
+      expect(row.getByRole("button", { name: "Disconnect" })).toBeInTheDocument();
+    });
   });
 
   describe("Status indicators", () => {
@@ -829,6 +931,158 @@ describe("MCPServersTab", () => {
       await user.click(closeBtn);
 
       expect(screen.queryByTestId("manage-mcp-server-modal")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("Workspace Tools, the built-in server", () => {
+    const workspaceRow = () =>
+      required(screen.getByText("Workspace Tools").closest(".border-b") as HTMLElement);
+
+    it("comes first, as the default server, with no connect, edit or delete control", async () => {
+      await renderMCPServersTab();
+
+      const name = screen.getByText("Workspace Tools");
+      expect(
+        name.compareDocumentPosition(screen.getByText("Alpha Server")) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      const row = within(workspaceRow());
+      expect(row.getByText("Default")).toBeInTheDocument();
+      expect(
+        row.getByTitle("Built into the workspace: always connected"),
+      ).toBeInTheDocument();
+      expect(row.getByText("(3)")).toBeInTheDocument();
+      expect(row.queryByTitle("Edit")).not.toBeInTheDocument();
+      expect(row.queryByTitle("Delete")).not.toBeInTheDocument();
+      expect(row.queryByRole("button", { name: "Connect" })).not.toBeInTheDocument();
+      expect(row.queryByRole("button", { name: "Disconnect" })).not.toBeInTheDocument();
+      expect(workspaceRow().querySelector(".bg-alert-success")).toBeInTheDocument();
+    });
+
+    it("shows a spinner while its tools load", async () => {
+      workspace.server = { ...workspace.server, tools: [], status: "pending" };
+      await renderMCPServersTab();
+
+      expect(within(workspaceRow()).getByText("Loading tools…")).toBeInTheDocument();
+      expect(workspaceRow().querySelector(".animate-spin")).toBeInTheDocument();
+    });
+
+    it("shows a red dot when its tools cannot load", async () => {
+      workspace.server = { ...workspace.server, tools: [], status: "error" };
+      await renderMCPServersTab();
+
+      expect(workspaceRow().querySelector(".bg-alert-error")).toBeInTheDocument();
+    });
+
+    it("shows when the user has no server of their own", async () => {
+      setupStore([]);
+      await renderMCPServersTab();
+
+      expect(screen.getByText("Workspace Tools")).toBeInTheDocument();
+      expect(screen.getByText("No MCP Server added")).toBeInTheDocument();
+    });
+
+    it("opens on its tools, skills and about tabs", async () => {
+      const user = userEvent.setup();
+      workspace.skills = [
+        {
+          id: "p1",
+          slug: "forecast-charts",
+          description: "How to draw a forecast",
+          content: "# Forecast",
+          pluginName: "Forecast chart",
+        },
+      ];
+      workspace.agent = {
+        name: "FINOS Agent",
+        skills: [{ slug: "html-report", description: "HTML reports" }],
+      };
+      await renderMCPServersTab();
+
+      await user.click(screen.getByText("Workspace Tools"));
+
+      expect(screen.getByRole("tab", { name: "Tools (3)" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Skills (2)" })).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "About" })).toBeInTheDocument();
+      expect(screen.getByText("get_workspace_snapshot")).toBeInTheDocument();
+      expect(screen.getAllByText("Read-only")).toHaveLength(1);
+    });
+
+    it("has no skills tab when there are no skills", async () => {
+      const user = userEvent.setup();
+      await renderMCPServersTab();
+
+      await user.click(screen.getByText("Workspace Tools"));
+
+      expect(screen.getByRole("tab", { name: "Tools (3)" })).toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: /Skills/ })).not.toBeInTheDocument();
+    });
+
+    it("is found by the name of one of its tools, with only the tools found", async () => {
+      const user = userEvent.setup();
+      await renderMCPServersTab();
+
+      await user.type(
+        screen.getByPlaceholderText("Search for MCP Servers"),
+        "snapshot",
+      );
+
+      await waitFor(() => {
+        expect(screen.queryByText(/Alpha Server/)).not.toBeInTheDocument();
+        expect(within(workspaceRow()).getByText("(1)")).toBeInTheDocument();
+        expect(screen.getByText("get_workspace_snapshot")).toBeInTheDocument();
+        expect(screen.queryByText("create_widget")).not.toBeInTheDocument();
+      });
+    });
+
+    it("is found by its own name, with all its tools", async () => {
+      const user = userEvent.setup();
+      await renderMCPServersTab();
+
+      await user.type(
+        screen.getByPlaceholderText("Search for MCP Servers"),
+        "workspace tools",
+      );
+
+      await waitFor(() => {
+        expect(screen.queryByText(/Alpha Server/)).not.toBeInTheDocument();
+        expect(within(workspaceRow()).getByText("(3)")).toBeInTheDocument();
+      });
+    });
+
+    it("is found by one of its skills", async () => {
+      const user = userEvent.setup();
+      workspace.agent = {
+        name: "FINOS Agent",
+        skills: [{ slug: "html-report", description: "HTML reports" }],
+      };
+      setupStore([]);
+      await renderMCPServersTab();
+
+      await user.type(
+        screen.getByPlaceholderText("Search for MCP Servers"),
+        "html-rep",
+      );
+
+      await waitFor(() => {
+        expect(screen.getByRole("tab", { name: "Skills (1)" })).toHaveAttribute(
+          "data-state",
+          "active",
+        );
+        expect(screen.getByText("html-report")).toBeInTheDocument();
+      });
+    });
+
+    it("is hidden when the search finds nothing in it", async () => {
+      const user = userEvent.setup();
+      await renderMCPServersTab();
+
+      await user.type(screen.getByPlaceholderText("Search for MCP Servers"), "Alpha");
+
+      await waitFor(() => {
+        expect(screen.queryByText("Workspace Tools")).not.toBeInTheDocument();
+        expect(screen.getByText(/Alpha Server/)).toBeInTheDocument();
+      });
     });
   });
 });

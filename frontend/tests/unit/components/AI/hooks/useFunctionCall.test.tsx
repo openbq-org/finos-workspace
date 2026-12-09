@@ -4,7 +4,7 @@ import { apiClient } from "~/api/api";
 import { type Source, useBackendConnectorStore } from "~/lib/state/backendConnector";
 import type { CopilotCommandResultT } from "~/lib/state/copilot";
 import type { AddGenerativeWidgetInputArgumentsT, DataSourceT } from "~/lib/utils/ai";
-import { provideWidgetRows } from "~/lib/widgetRowsRegistry";
+import { provideWidgetContext, provideWidgetRows } from "~/lib/widgetRowsRegistry";
 import { usePluginRegistryStore } from "~/plugins/registry";
 import { PluginListingSchema } from "~/plugins/types";
 
@@ -418,6 +418,72 @@ describe("useFunctionCall", () => {
         ]);
       });
       failing();
+    });
+
+    it("gives a plugin card's rows with what the plugin says the card shows now", async () => {
+      const rows = [{ label: "Berlin", value: 4 }];
+      const context = { filtered_by: { shapes: ["Area 1"], marks_inside: 1 } };
+      mockCheckWidgetSignature.mockReturnValue(true);
+      const withdrawRows = provideWidgetRows("plugin-card-uuid", async () => rows);
+      const withdrawContext = provideWidgetContext(
+        "plugin-card-uuid",
+        async () => context,
+      );
+      const { result } = renderUseFunctionCall();
+      const source = {
+        origin: "Reference Backend",
+        id: "positions_file",
+        widget_uuid: "plugin-card-uuid",
+        input_args: {},
+      };
+
+      await act(async () => {
+        await expect(result.current.getWidgetData([source])).resolves.toEqual([
+          {
+            items: [
+              { content: JSON.stringify(rows) },
+              {
+                content: JSON.stringify({ widget_context: context }),
+                data_format: { data_type: "object", parse_as: "text" },
+              },
+            ],
+          },
+        ]);
+      });
+
+      withdrawContext();
+      const failing = provideWidgetContext("plugin-card-uuid", () =>
+        Promise.reject(new Error("copilotContext did not answer in time")),
+      );
+      await act(async () => {
+        await expect(result.current.getWidgetData([source])).resolves.toEqual([
+          { items: [{ content: JSON.stringify(rows) }] },
+        ]);
+      });
+      failing();
+      withdrawRows();
+    });
+
+    it("leaves out a plugin card's context when the call asks for other arguments", async () => {
+      mockCheckWidgetSignature.mockReturnValue(false);
+      const context = vi.fn(async () => ({ shows: "the card as it is" }));
+      const withdraw = provideWidgetContext("plugin-card-uuid", context);
+      mockGetJsonWidget.mockResolvedValue([{ value: 1 }]);
+      mockGetWidgetById.mockReturnValue(undefined);
+      const { result } = renderUseFunctionCall();
+
+      await act(async () => {
+        await result.current.getWidgetData([
+          {
+            origin: "Reference Backend",
+            id: "positions_file",
+            widget_uuid: "plugin-card-uuid",
+            input_args: { region: "Europe" },
+          },
+        ]);
+      });
+      expect(context).not.toHaveBeenCalled();
+      withdraw();
     });
 
     it("does not re-fetch a file that only a plugin can read", async () => {

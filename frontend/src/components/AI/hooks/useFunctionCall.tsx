@@ -16,7 +16,6 @@ import { useShallowAuthStore } from "~/lib/state/auth";
 import {
   type ArtifactT,
   type Citation,
-  type Copilot,
   type CopilotCommandResultT,
   CopilotDataSchema,
   type CopilotDataT,
@@ -25,7 +24,6 @@ import {
   type CopilotFunctionCallError,
   type DataUrl,
   useCopilotStore,
-  useShallowCopilotStore,
 } from "~/lib/state/copilot";
 import {
   type DashboardWidgetData,
@@ -40,7 +38,6 @@ import {
   type ParamOptionQueryResultT,
   type ParamOptionQueryT,
   paramOptionQueryResult,
-  type TaskRequest,
 } from "~/lib/utils";
 import {
   CHAT_ARTIFACT_WIDGET_PREFIX,
@@ -57,7 +54,7 @@ import {
   buildWidgetRequest,
   type RequestProblem,
 } from "~/lib/utils/widgetRequest";
-import { widgetRows } from "~/lib/widgetRowsRegistry";
+import { widgetContext, widgetRows } from "~/lib/widgetRowsRegistry";
 import { fileAnswerOf } from "~/plugins/fileAnswer";
 import { resolveVizHandler } from "~/plugins/registry";
 import { buildHtmlWidget, buildNoteWidget } from "./buildWidget";
@@ -256,11 +253,6 @@ export function useFunctionCall() {
     [getAppWidget],
   );
 
-  const { externalCopilotHolders, selectedCopilot } = useShallowCopilotStore((s) => ({
-    externalCopilotHolders: s.externalCopilotHolders,
-    selectedCopilot: s.selectedCopilot,
-  }));
-
   const { checkWidgetSignature } = useShallowCopilotDataStore((s) => ({
     checkWidgetSignature: s.checkWidgetSignature,
   }));
@@ -320,6 +312,7 @@ export function useFunctionCall() {
           continue;
         }
 
+        let liveContext: Promise<unknown> | undefined;
         if (dataSource.origin !== "the backend") {
           const { origin, id, input_args } = dataSource;
           const widgetUuid = dataSource.widget_uuid;
@@ -331,14 +324,18 @@ export function useFunctionCall() {
               args: input_args,
             })
           ) {
+            liveContext = widgetContext(widgetUuid)?.catch(() => undefined);
             const rows = widgetRows(widgetUuid);
             if (rows) {
               finalResults.push(
-                await rows.then(convertToCopilotData, (error) =>
-                  toFunctionCallError(
-                    error,
-                    `Reading the rows of ${describeDataSource(dataSource)} failed.`,
+                await withWidgetContext(
+                  await rows.then(convertToCopilotData, (error) =>
+                    toFunctionCallError(
+                      error,
+                      `Reading the rows of ${describeDataSource(dataSource)} failed.`,
+                    ),
                   ),
+                  liveContext,
                 ),
               );
               continue;
@@ -350,7 +347,12 @@ export function useFunctionCall() {
               );
               const cachedData = widgetData?.data;
               if (widgetData && isTruthy(cachedData)) {
-                finalResults.push(convertToCopilotData(cachedData));
+                finalResults.push(
+                  await withWidgetContext(
+                    convertToCopilotData(cachedData),
+                    liveContext,
+                  ),
+                );
                 continue;
               }
             } catch (error) {
@@ -392,7 +394,9 @@ export function useFunctionCall() {
               );
               break;
           }
-          finalResults.push(convertToCopilotData(result));
+          finalResults.push(
+            await withWidgetContext(convertToCopilotData(result), liveContext),
+          );
         } catch (error) {
           console.error("Error fetching data", error);
           finalResults.push(
@@ -590,63 +594,6 @@ export function useFunctionCall() {
     [currentDashboardId],
   );
 
-  const assignTasksToAgents = useCallback(
-    async (
-      tasks: TaskRequest[],
-      forwardMessageToAi: (
-        message: string,
-        fromAgentId: string,
-        targetAgent: Copilot,
-      ) => Promise<void>,
-    ): Promise<CopilotCommandResultT[]> => {
-      const finalResults: CopilotCommandResultT[] = [];
-      const sourceAgentId = selectedCopilot?.id;
-
-      if (!sourceAgentId) {
-        return tasks.map((task) => ({
-          status: "error",
-          message: `Cannot assign task '${task.id}' without an active source agent.`,
-        }));
-      }
-
-      for (const task of tasks) {
-        try {
-          const holder = externalCopilotHolders.find(
-            (holder) =>
-              holder.enabled !== false && holder.url === task.assigned_holder_url,
-          );
-          const agent = holder?.copilots?.find(
-            (copilot) => copilot.id === task.assigned_agent_id,
-          );
-
-          if (!agent) {
-            finalResults.push({
-              status: "error",
-              message: `Agent with id '${task.assigned_agent_id}' not found`,
-            });
-            continue;
-          }
-
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          await forwardMessageToAi(task.description, sourceAgentId, agent);
-
-          finalResults.push({
-            status: "success",
-            message: `Task '${task.id}' finished by agent '${agent.name}' from holder '${task.assigned_holder_url}' and with id '${task.assigned_agent_id}'`,
-          });
-        } catch (error) {
-          console.error("Error finding agent", error);
-          finalResults.push({
-            status: "error",
-            message: `Error processing task with id '${task.id}': ${toError(error).message}`,
-          });
-        }
-      }
-      return finalResults;
-    },
-    [externalCopilotHolders, selectedCopilot],
-  );
-
   const addGenerativeWidget = useCallback(
     async (
       config: AddGenerativeWidgetInputArgumentsT,
@@ -814,7 +761,6 @@ export function useFunctionCall() {
     getParamOptions,
     addWidgetToDashboard,
     updateWidgetInDashboard,
-    assignTasksToAgents,
     addGenerativeWidget,
   };
 }
@@ -1113,6 +1059,25 @@ function binaryFileFormat(mime: string) {
   return (["png", "jpeg", "gif", "webp"] as const).find(
     (format) => contentType === `image/${format}`,
   );
+}
+
+export async function withWidgetContext(
+  result: CopilotDataT | CopilotFunctionCallError,
+  context: Promise<unknown> | undefined,
+): Promise<CopilotDataT | CopilotFunctionCallError> {
+  if (!context || !("items" in result)) return result;
+  const value = await context;
+  if (value === undefined || value === null) return result;
+  return {
+    ...result,
+    items: [
+      ...result.items,
+      {
+        content: JSON.stringify({ widget_context: value }),
+        data_format: { data_type: "object", parse_as: "text" },
+      },
+    ],
+  };
 }
 
 export function convertToCopilotData(data: unknown): CopilotDataT {

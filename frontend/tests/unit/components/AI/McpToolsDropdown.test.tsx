@@ -1,18 +1,42 @@
-import { act, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  getWorkspaceTools,
+  putDisabledWorkspaceTools,
+  type WorkspaceToolsResponse,
+} from "~/api/workspaceTools.api";
 import { SlashSuggestionItem } from "~/components/AI/hooks/useSlashCommandSuggestions";
 import {
   McpToolsDropdown,
   ToolDescriptionMarkdown,
 } from "~/components/AI/McpToolsDropdown";
+import { useAuthStore } from "~/lib/state/auth";
 import { useCopilotAccessStore } from "~/lib/state/copilotAccess";
 import {
   type McpConnection,
   type McpServer,
   useMcpToolsStore,
 } from "~/lib/state/mcpTools";
+import { resetWorkspaceAgentTools } from "~/lib/state/workspaceTools";
+
+vi.mock("~/api/workspaceTools.api", () => ({
+  getWorkspaceTools: vi.fn(),
+  putDisabledWorkspaceTools: vi.fn(),
+}));
+
+const WORKSPACE_URL = "workspace://tools";
+const workspaceTools = (
+  names: string[],
+  disabled: string[] = [],
+): WorkspaceToolsResponse => ({
+  url: WORKSPACE_URL,
+  name: "FINOS Workspace MCP",
+  tools: names.map((name) => ({ name, inputSchema: { type: "object" } })),
+  disabled,
+});
 
 vi.mock("~/components/AI/hooks/useCopilotAddToContext", () => ({
   highlightSelection: vi.fn(),
@@ -89,18 +113,25 @@ const createConnection = (overrides: Partial<McpConnection> = {}): McpConnection
 });
 
 function renderDropdown() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter>
-      <McpToolsDropdown open={true} onOpenChange={vi.fn()}>
-        <button type="button">trigger</button>
-      </McpToolsDropdown>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <McpToolsDropdown open={true} onOpenChange={vi.fn()}>
+          <button type="button">trigger</button>
+        </McpToolsDropdown>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
 describe("McpToolsDropdown", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(getWorkspaceTools).mockResolvedValue(workspaceTools([]));
+    vi.mocked(putDisabledWorkspaceTools).mockResolvedValue(workspaceTools([]));
+    resetWorkspaceAgentTools();
+    useAuthStore.setState({ user: { uuid: "user-1" } } as never);
     useCopilotAccessStore.getState().setAccess(null);
     act(() => {
       useMcpToolsStore.setState({
@@ -108,6 +139,88 @@ describe("McpToolsDropdown", () => {
         mcpConnectionRegistry: {},
       });
     });
+  });
+
+  afterEach(() => {
+    resetWorkspaceAgentTools();
+    useAuthStore.setState({ user: null } as never);
+  });
+
+  it("lists Workspace Tools first, with the tools the user's roles grant", async () => {
+    vi.mocked(getWorkspaceTools).mockResolvedValue(
+      workspaceTools(
+        ["read_widget", "delete_widget", "update_widget"],
+        ["update_widget"],
+      ),
+    );
+    useCopilotAccessStore.getState().setAccess({
+      models: [],
+      mcp: [
+        { server_url: WORKSPACE_URL, tool_name: "read_widget" },
+        { server_url: WORKSPACE_URL, tool_name: "update_widget" },
+        { server_url: "https://mcp.example.com", tool_name: "*" },
+      ],
+    });
+    act(() => {
+      useMcpToolsStore.setState({
+        servers: [createServer()],
+        mcpConnectionRegistry: { "server-1": createConnection() },
+      });
+    });
+
+    renderDropdown();
+
+    await screen.findByText("Workspace Tools");
+    const names = screen.getAllByText(/^(Workspace Tools|Test Server)$/);
+    expect(names.map((name) => name.textContent)).toEqual([
+      "Workspace Tools",
+      "Test Server",
+    ]);
+    expect(screen.getByText("(1/2)")).toBeInTheDocument();
+  });
+
+  it("switches a Workspace tool off and saves the choice", async () => {
+    vi.mocked(getWorkspaceTools).mockResolvedValue(
+      workspaceTools(["read_widget", "update_widget"]),
+    );
+    useCopilotAccessStore.getState().setAccess({
+      models: [],
+      mcp: [{ server_url: WORKSPACE_URL, tool_name: "*" }],
+    });
+
+    renderDropdown();
+    fireEvent.click(await screen.findByText("Workspace Tools"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "read_widget" }));
+
+    expect(screen.getByText("(1/2)")).toBeInTheDocument();
+    await waitFor(
+      () => expect(putDisabledWorkspaceTools).toHaveBeenCalledWith(["read_widget"]),
+      { timeout: 2000 },
+    );
+  });
+
+  it("switches every Workspace tool off from the server's checkbox", async () => {
+    vi.mocked(getWorkspaceTools).mockResolvedValue(
+      workspaceTools(["read_widget", "update_widget"]),
+    );
+    useCopilotAccessStore.getState().setAccess({
+      models: [],
+      mcp: [{ server_url: WORKSPACE_URL, tool_name: "*" }],
+    });
+
+    renderDropdown();
+    await screen.findByText("Workspace Tools");
+    fireEvent.click(screen.getByRole("button", { name: "" }));
+
+    expect(screen.getByText("(0/2)")).toBeInTheDocument();
+    await waitFor(
+      () =>
+        expect(putDisabledWorkspaceTools).toHaveBeenCalledWith([
+          "read_widget",
+          "update_widget",
+        ]),
+      { timeout: 2000 },
+    );
   });
 
   it("counts only the tools the user's roles grant", () => {

@@ -71,28 +71,6 @@ class BrowserSessionStartResponse(Model):
     websocket_url: str
 
 
-class AgentFeatureSelectOption(BaseModel):
-    label: str
-    value: str
-
-
-class AgentFeatureOption(BaseModel):
-    label: str
-    type: Literal["toggle", "text", "select"] | None = None
-    default: bool | str | None = None
-    description: str | None = None
-    placeholder: str | None = None
-    options: list[AgentFeatureSelectOption] | None = None
-
-
-class WorkspaceAgent(BaseModel):
-    holder_url: str | None = None
-    id: str
-    name: str
-    description: str | None = None
-    features: dict[str, bool | AgentFeatureOption] = Field(default_factory=dict)
-
-
 class CopiedFrom(BaseModel):
     widget_uuid: str
     name: str
@@ -127,7 +105,6 @@ class DashboardInfo(BaseModel):
 
 class WorkspaceState(BaseModel):
     action_history: list[str] | None = None
-    agents: list[WorkspaceAgent] | None = None
     current_dashboard_uuid: UUID | None = None
     current_dashboard_info: DashboardInfo | None = None
     current_page_context: str | None = None
@@ -142,6 +119,12 @@ class AgentTool(BaseModel):
     input_schema: dict[str, Any] | None = None
 
 
+class SnapshotAccess(BaseModel):
+    user_type: str | None = None
+    may_add_connections: bool | None = None
+    can_share: bool | None = None
+
+
 class WorkspaceSnapshot(Model):
     generated_at: int
     workspace_state: WorkspaceState | None = None
@@ -154,6 +137,7 @@ class WorkspaceSnapshot(Model):
     files: list[dict[str, Any]] = Field(default_factory=list)
     tools: list[AgentTool] = Field(default_factory=list)
     skills: list[dict[str, Any]] = Field(default_factory=list)
+    access: SnapshotAccess | None = None
 
 
 class WorkspaceWidgetConfig(Model):
@@ -363,17 +347,6 @@ class AddGenerativeWidgetCommand(Model):
     inner_tab: str | None = Field(default=None, description="An existing inner tab to place the widget on.")
 
 
-class AssignTasksToAgentsCommand(Model):
-    command: Literal["assign_tasks_to_agents"]
-    request_id: RequestId = None
-    task_requests: BridgePayloadList = Field(
-        default_factory=list,
-        description=(
-            "The tasks to assign. Each has an id, a description, the URL of the agent's holder and the id of the agent."
-        ),
-    )
-
-
 class GetSkillContentCommand(Model):
     command: Literal["get_skill_content"]
     request_id: RequestId = None
@@ -405,17 +378,6 @@ class NavigationTabInput(Model):
         return value
 
 
-class TaskRequest(Model):
-    id: str = Field(description="The id that identifies the task.")
-    description: str = Field(description="What the agent is to do.")
-    assigned_holder_url: str = Field(
-        description="The address of the agent holder that serves the agent. Take it from get_workspace_snapshot.",
-    )
-    assigned_agent_id: str = Field(
-        description="The id of the agent that does the task. Take it from get_workspace_snapshot.",
-    )
-
-
 class ManageBackendsCommand(Model):
     command: Literal["manage_backends"]
     request_id: RequestId = None
@@ -444,6 +406,138 @@ class ManageAppsCommand(Model):
     activate: Activate = None
 
 
+MCP_SERVER_IDS_MAX = 20
+SKILL_SLUGS_MAX = 20
+PROMPT_IDS_MAX = 50
+SKILL_DESCRIPTION_MAX = 500
+SKILL_CONTENT_MAX = 20000
+
+LibraryQuery = Annotated[
+    str | None,
+    Field(
+        description=(
+            "Keeps only the entries whose name, id or description holds this text. All of them when it is missing."
+        )
+    ),
+]
+
+
+class McpServerHeader(Model):
+    key: str = Field(description="The name of the header that the MCP server receives.")
+    value: str | None = Field(
+        default=None,
+        description="The value of the header. Null deletes the header. A value is never returned.",
+    )
+
+
+class ListMcpServersCommand(Model):
+    command: Literal["list_mcp_servers"]
+    request_id: RequestId = None
+    query: LibraryQuery = None
+
+
+class SaveMcpServerCommand(Model):
+    command: Literal["save_mcp_server"]
+    request_id: RequestId = None
+    server_id: str | None = Field(
+        default=None, description="The user MCP server to change. A new server is added when it is missing."
+    )
+    name: str | None = Field(default=None, description="The name of the server, unique among the user's servers.")
+    url: str | None = Field(default=None, description="The address of the MCP server.")
+    headers: list[McpServerHeader] | None = Field(
+        default=None,
+        description="The headers to set or delete. The headers that the list leaves out stay as they are.",
+    )
+    enabled: bool | None = Field(default=None, description="Whether the Copilot uses the tools of the server.")
+
+
+class RemoveMcpServersCommand(Model):
+    command: Literal["remove_mcp_servers"]
+    request_id: RequestId = None
+    server_ids: list[str] = Field(
+        min_length=1,
+        max_length=MCP_SERVER_IDS_MAX,
+        description="The user MCP servers to remove, by id.",
+    )
+
+
+class SearchMcpToolsCommand(Model):
+    command: Literal["search_mcp_tools"]
+    request_id: RequestId = None
+    query: str | None = Field(
+        default=None, description="The words to look for in the names and the descriptions of the tools."
+    )
+    server_id: str | None = Field(default=None, description="Searches only the tools of this MCP server.")
+
+
+class ExecuteAgentToolCommand(Model):
+    command: Literal["execute_agent_tool"]
+    request_id: RequestId = None
+    server_id: str = Field(description="The MCP server that offers the tool, as search_mcp_tools returns it.")
+    tool_name: str = Field(description="The name of the tool, as search_mcp_tools returns it.")
+    parameters: dict[str, Any] | None = Field(
+        default=None, description="The arguments of the tool, which follow its input schema."
+    )
+
+
+class ListSkillsCommand(Model):
+    command: Literal["list_skills"]
+    request_id: RequestId = None
+    query: LibraryQuery = None
+
+
+class SaveSkillCommand(Model):
+    command: Literal["save_skill"]
+    request_id: RequestId = None
+    slug: str = Field(description="The slug of the user skill to add or change.")
+    description: str | None = Field(
+        default=None,
+        max_length=SKILL_DESCRIPTION_MAX,
+        description="When to use the skill. It stays as it is when it is missing.",
+    )
+    content: str | None = Field(
+        default=None,
+        max_length=SKILL_CONTENT_MAX,
+        description="The body of the skill, in markdown. It stays as it is when it is missing.",
+    )
+
+
+class DeleteSkillsCommand(Model):
+    command: Literal["delete_skills"]
+    request_id: RequestId = None
+    slugs: list[str] = Field(
+        min_length=1,
+        max_length=SKILL_SLUGS_MAX,
+        description="The user skills to delete, by slug.",
+    )
+
+
+class ListPromptsCommand(Model):
+    command: Literal["list_prompts"]
+    request_id: RequestId = None
+    query: LibraryQuery = None
+
+
+class SavePromptCommand(Model):
+    command: Literal["save_prompt"]
+    request_id: RequestId = None
+    prompt_id: str | None = Field(
+        default=None, description="The saved prompt to change. A new prompt is added when it is missing."
+    )
+    prompt: str = Field(description="The text of the prompt.")
+    widgets: list[str] | None = Field(default=None, description="The widgets that the prompt is for, by widget id.")
+
+
+class DeletePromptsCommand(Model):
+    command: Literal["delete_prompts"]
+    request_id: RequestId = None
+    prompt_ids: list[str] = Field(
+        min_length=1,
+        max_length=PROMPT_IDS_MAX,
+        description="The saved prompts to delete, by id.",
+    )
+
+
 type WorkspaceCommand = Annotated[
     GetWidgetDataCommand
     | ListAvailableWidgetsCommand
@@ -459,11 +553,21 @@ type WorkspaceCommand = Annotated[
     | NavigateWorkspaceCommand
     | ManageNavigationBarCommand
     | AddGenerativeWidgetCommand
-    | AssignTasksToAgentsCommand
     | GetSkillContentCommand
     | GetWorkspaceSnapshotCommand
     | ManageBackendsCommand
-    | ManageAppsCommand,
+    | ManageAppsCommand
+    | ListMcpServersCommand
+    | SaveMcpServerCommand
+    | RemoveMcpServersCommand
+    | SearchMcpToolsCommand
+    | ExecuteAgentToolCommand
+    | ListSkillsCommand
+    | SaveSkillCommand
+    | DeleteSkillsCommand
+    | ListPromptsCommand
+    | SavePromptCommand
+    | DeletePromptsCommand,
     Field(discriminator="command"),
 ]
 

@@ -1,8 +1,12 @@
 import json
 from contextlib import asynccontextmanager
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
+
+from api import schemas
+from workspace_mcp.server.access import WORKSPACE_TOOLS_SERVER_URL
 
 
 MCP_HEADERS = {"Accept": "application/json, text/event-stream"}
@@ -119,18 +123,20 @@ async def test_mcp_tool_call_with_valid_token_returns_no_browser_connected(
     payload = create_response.json()
 
     assert UUID(payload["uuid"])
+    every_tool = schemas.CopilotAccess(mcp=[schemas.McpGrant(server_url=WORKSPACE_TOOLS_SERVER_URL)])
 
-    async with mcp_running():
-        response = await client.post(
-            "/mcp",
-            headers={**MCP_HEADERS, "Authorization": f"Bearer {payload['token']}"},
-            json={
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "tools/call",
-                "params": {"name": "get_workspace_snapshot", "arguments": {}},
-            },
-        )
+    with patch("routers.app.helpers.get_user_copilot_access", return_value=every_tool):
+        async with mcp_running():
+            response = await client.post(
+                "/mcp",
+                headers={**MCP_HEADERS, "Authorization": f"Bearer {payload['token']}"},
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "get_workspace_snapshot", "arguments": {}},
+                },
+            )
 
     assert response.status_code == 200
     result = rpc_message(response)["result"]

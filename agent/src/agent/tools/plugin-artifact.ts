@@ -16,22 +16,26 @@ const MAX_SCHEMA_HINT_CHARS = 4_000;
 export const entryId = (entry: Pick<PluginArtifactEntry, "plugin" | "widget">): string =>
   `${entry.plugin}/${entry.widget}`;
 
+const MAX_LISTED_DESCRIPTION_CHARS = 200;
+
+function listedComponent(entry: PluginArtifactEntry): string {
+  const text = `${entryId(entry)}: ${entry.name}. ${entry.description}`;
+  return text.length > MAX_LISTED_DESCRIPTION_CHARS ? `${text.slice(0, MAX_LISTED_DESCRIPTION_CHARS - 1)}…` : text;
+}
+
+function componentEnum(catalog: readonly PluginArtifactEntry[]) {
+  return z.enum(catalog.map(entryId) as [string, ...string[]]);
+}
+
+// The tool lists components by name only. Their data and config schemas are sent
+// on request by get_component_schema, so they are not repeated in every step.
 export function pluginArtifactSchema(catalog: readonly PluginArtifactEntry[]) {
-  const ids = catalog.map(entryId) as [string, ...string[]];
   return z.object({
     display_summary: displaySummarySchema,
-    component: z
-      .enum(ids)
-      .describe(
-        "The component to show. " +
-          catalog
-            .map(
-              (entry) =>
-                `${entryId(entry)}: ${entry.name}. ${entry.description} Its data: ${JSON.stringify(entry.data_schema)}` +
-                (entry.config_schema ? ` Its config: ${JSON.stringify(entry.config_schema)}` : ""),
-            )
-            .join(" | "),
-      ),
+    component: componentEnum(catalog).describe(
+      "The component to show. Get its data schema with get_component_schema first. " +
+        catalog.map(listedComponent).join(" | "),
+    ),
     name: z.string().min(1).max(200).describe("Short name shown on the card and used for the dashboard widget."),
     description: z.string().max(500).optional().describe("One line on what the component shows."),
     data: z
@@ -65,7 +69,7 @@ export function pluginArtifactSchema(catalog: readonly PluginArtifactEntry[]) {
 
 export const pluginArtifactDescription =
   "Show a plugin table, chart or other component in chat, filled with data you have: " +
-  "pass `data` as the component's schema says, or rows from the loaded tables with `sql`/`from_table_id` and `rows_key`. " +
+  "pass `data` as the component's schema says (get it with get_component_schema), or rows from the loaded tables with `sql`/`from_table_id` and `rows_key`. " +
   "The user can add the card to a dashboard as a widget, and `add_to_dashboard` places it on the current dashboard for them. Do not repeat the data in your answer.";
 
 export interface PluginArtifactArgs {
@@ -91,6 +95,13 @@ function problems(error: z.ZodError): string {
     .slice(0, 8)
     .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
     .join("; ");
+}
+
+function schemaHint(schema: Record<string, unknown>, component: string): string {
+  const text = JSON.stringify(schema);
+  return text.length <= MAX_SCHEMA_HINT_CHARS
+    ? text
+    : `${text.slice(0, MAX_SCHEMA_HINT_CHARS)}… (cut short; call get_component_schema with "${component}" for all of it)`;
 }
 
 export function runPluginArtifact(args: PluginArtifactArgs, ctx: PluginArtifactContext): string {
@@ -121,7 +132,7 @@ export function runPluginArtifact(args: PluginArtifactArgs, ctx: PluginArtifactC
   if (!checked.success) {
     return (
       `Error: data does not match the schema of ${args.component}: ${problems(checked.error)}. ` +
-      `Schema: ${JSON.stringify(entry.data_schema).slice(0, MAX_SCHEMA_HINT_CHARS)}`
+      `Schema: ${schemaHint(entry.data_schema, args.component)}`
     );
   }
   const accepted = checked.data as Record<string, unknown>;
@@ -135,7 +146,10 @@ export function runPluginArtifact(args: PluginArtifactArgs, ctx: PluginArtifactC
     if (!entry.config_schema) return `Error: ${args.component} takes no config.`;
     const configChecked = jsonSchemaToZod(entry.config_schema).safeParse(args.config);
     if (!configChecked.success) {
-      return `Error: config does not match the schema of ${args.component}: ${problems(configChecked.error)}.`;
+      return (
+        `Error: config does not match the schema of ${args.component}: ${problems(configChecked.error)}. ` +
+        `Config schema: ${schemaHint(entry.config_schema, args.component)}`
+      );
     }
     config = configChecked.data as Record<string, unknown>;
   }
@@ -175,5 +189,35 @@ export function makePluginArtifactTool(ctx: PluginArtifactContext) {
       const entry = ctx.catalog.find((e) => entryId(e) === a.component);
       return runSqlIsolated("show_plugin_artifact", { ...a, catalog: entry ? [entry] : [] }, ctx);
     },
+  });
+}
+
+export const componentSchemaArgs = (catalog: readonly PluginArtifactEntry[]) =>
+  z.object({
+    component: componentEnum(catalog).describe("The component whose data and config schemas you need."),
+  });
+
+export function runGetComponentSchema(
+  args: { component: string },
+  catalog: readonly PluginArtifactEntry[],
+): string {
+  const entry = catalog.find((e) => entryId(e) === args.component);
+  if (!entry) {
+    return `Error: unknown component "${args.component}". Available: ${catalog.map(entryId).join(", ")}.`;
+  }
+  return JSON.stringify({
+    component: entryId(entry),
+    data_schema: entry.data_schema,
+    ...(entry.config_schema ? { config_schema: entry.config_schema } : {}),
+  });
+}
+
+export function makeGetComponentSchemaTool(catalog: readonly PluginArtifactEntry[]) {
+  return tool({
+    description:
+      "Get the data schema (and config schema, if any) of one plugin component before you show it with show_plugin_artifact. " +
+      "Ask only for the component you will use.",
+    inputSchema: componentSchemaArgs(catalog),
+    execute: async (args) => runGetComponentSchema(args as { component: string }, catalog),
   });
 }

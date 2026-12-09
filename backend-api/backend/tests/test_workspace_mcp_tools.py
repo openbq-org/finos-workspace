@@ -357,7 +357,6 @@ async def test_not_supported_sentences_present(server):
     assert "Dashboard deletion is not available through this MCP surface." in tools["manage_dashboard"]
     assert "There is no app update or delete through this MCP surface." in tools["manage_apps"]
     assert "call get_skill_content with its slug" in tools["get_workspace_snapshot"]
-    assert "do not invent them" in tools["assign_tasks_to_agents"]
     assert "one FINOS Workspace data source" in tools["get_widget_data"]
     assert "one parameter option query" in tools["get_params_options"]
     assert (
@@ -540,3 +539,165 @@ def test_the_dashboard_snapshot_keeps_which_widgets_are_static_copies():
         "created_at": None,
         "in_current_chat": True,
     }
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "arguments", "expected"),
+    [
+        ("list_mcp_servers", {"query": "git"}, {"command": "list_mcp_servers", "query": "git"}),
+        (
+            "save_mcp_server",
+            {
+                "name": "Docs",
+                "url": "https://mcp.example.com/mcp",
+                "headers": [{"key": "Authorization", "value": "Bearer x"}, {"key": "X-Old", "value": None}],
+                "enabled": True,
+            },
+            {
+                "command": "save_mcp_server",
+                "server_id": None,
+                "name": "Docs",
+                "url": "https://mcp.example.com/mcp",
+                "headers": [{"key": "Authorization", "value": "Bearer x"}, {"key": "X-Old", "value": None}],
+                "enabled": True,
+            },
+        ),
+        (
+            "save_mcp_server",
+            {"server_id": "srv-1", "enabled": False},
+            {
+                "command": "save_mcp_server",
+                "server_id": "srv-1",
+                "name": None,
+                "url": None,
+                "headers": None,
+                "enabled": False,
+            },
+        ),
+        (
+            "remove_mcp_servers",
+            {"server_ids": ["srv-1", "srv-2"]},
+            {"command": "remove_mcp_servers", "server_ids": ["srv-1", "srv-2"]},
+        ),
+        (
+            "search_mcp_tools",
+            {"query": "issues", "server_id": "srv-1"},
+            {"command": "search_mcp_tools", "query": "issues", "server_id": "srv-1"},
+        ),
+        (
+            "call_mcp_tool",
+            {"server_id": "srv-1", "tool_name": "list_issues", "parameters": {"state": "open"}},
+            {
+                "command": "execute_agent_tool",
+                "server_id": "srv-1",
+                "tool_name": "list_issues",
+                "parameters": {"state": "open"},
+            },
+        ),
+        ("list_skills", {}, {"command": "list_skills", "query": None}),
+        (
+            "save_skill",
+            {"slug": "earnings", "description": "When earnings come up", "content": "# Earnings"},
+            {
+                "command": "save_skill",
+                "slug": "earnings",
+                "description": "When earnings come up",
+                "content": "# Earnings",
+            },
+        ),
+        ("delete_skills", {"slugs": ["earnings"]}, {"command": "delete_skills", "slugs": ["earnings"]}),
+        ("list_prompts", {"query": "risk"}, {"command": "list_prompts", "query": "risk"}),
+        (
+            "save_prompt",
+            {"prompt": "Summarize the risk", "widgets": ["chart"]},
+            {"command": "save_prompt", "prompt_id": None, "prompt": "Summarize the risk", "widgets": ["chart"]},
+        ),
+        (
+            "save_prompt",
+            {"prompt_id": "p-1", "prompt": "Summarize again"},
+            {"command": "save_prompt", "prompt_id": "p-1", "prompt": "Summarize again", "widgets": None},
+        ),
+        ("delete_prompts", {"prompt_ids": ["p-1"]}, {"command": "delete_prompts", "prompt_ids": ["p-1"]}),
+    ],
+)
+async def test_library_tools_send_their_commands(server, recorded, tool_name, arguments, expected):
+    async with Client(server) as client:
+        result = await client.call_tool(tool_name, arguments, raise_on_error=False)
+
+    assert payload(result)["ok"] is True
+    assert len(recorded) == 1
+    assert recorded[0].model_dump(mode="json") == {"request_id": None, **expected}
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "arguments", "message"),
+    [
+        ("save_mcp_server", {"name": "Docs"}, "requires name and url"),
+        ("save_mcp_server", {"server_id": "srv-1"}, "requires at least one of name, url, headers or enabled"),
+        ("save_mcp_server", {"server_id": " ", "enabled": True}, "must not be blank"),
+        ("remove_mcp_servers", {"server_ids": []}, "requires at least one entry in server_ids"),
+        ("remove_mcp_servers", {"server_ids": [f"s{i}" for i in range(21)]}, "at most 20 entries"),
+        ("remove_mcp_servers", {"server_ids": ["s", ""]}, "does not accept blank entries"),
+        ("call_mcp_tool", {"server_id": "", "tool_name": "t"}, "requires server_id and tool_name"),
+        ("save_skill", {"slug": "", "content": "c"}, "requires a slug"),
+        ("save_skill", {"slug": "s"}, "requires description, content or both"),
+        ("save_skill", {"slug": "s", "description": "d" * 501}, "at most 500 characters in description"),
+        ("save_skill", {"slug": "s", "content": "c" * 20001}, "at most 20000 characters in content"),
+        ("delete_skills", {"slugs": []}, "requires at least one entry in slugs"),
+        ("delete_skills", {"slugs": [f"s{i}" for i in range(21)]}, "at most 20 entries"),
+        ("save_prompt", {"prompt": "  "}, "requires a prompt that is not blank"),
+        ("save_prompt", {"prompt": "p", "prompt_id": ""}, "requires a prompt_id from list_prompts"),
+        ("delete_prompts", {"prompt_ids": []}, "requires at least one entry in prompt_ids"),
+        ("delete_prompts", {"prompt_ids": [f"p{i}" for i in range(51)]}, "at most 50 entries"),
+    ],
+)
+async def test_library_tools_reject_bad_arguments(server, recorded, tool_name, arguments, message):
+    async with Client(server) as client:
+        result = await client.call_tool(tool_name, arguments, raise_on_error=False)
+
+    body = payload(result)
+    assert body["ok"] is False
+    assert body["command"] == tool_name
+    assert body["error"]["code"] == "invalid_request"
+    assert message in body["message"]
+    assert recorded == []
+
+
+async def test_save_prompt_without_a_prompt_is_rejected_by_schema(server, recorded):
+    async with Client(server) as client:
+        result = await client.call_tool("save_prompt", {"prompt_id": "p-1"}, raise_on_error=False)
+
+    assert result.is_error
+    assert "prompt" in result.content[0].text
+    assert recorded == []
+
+
+async def test_get_skill_content_points_to_list_skills(server):
+    tools = {tool.name: tool for tool in await server.list_tools()}
+
+    assert "list_skills" in tools["get_skill_content"].description
+    assert "list_skills" in tools["get_skill_content"].parameters["properties"]["slug"]["description"]
+
+
+async def test_the_library_write_tools_say_they_need_connections(server):
+    tools = {tool.name: tool.description for tool in await server.list_tools()}
+
+    for name in ("save_mcp_server", "remove_mcp_servers", "save_skill", "delete_skills", "save_prompt", "delete_prompts"):
+        assert "Needs an Admin or Developer account." in tools[name]
+
+
+def test_the_snapshot_accepts_the_access_and_the_locked_dashboards():
+    from workspace_mcp.models import WorkspaceSnapshot
+
+    snapshot = WorkspaceSnapshot.model_validate(
+        {
+            "generated_at": 1,
+            "dashboards": [{"id": "d", "name": "Desk", "locked": True}],
+            "access": {"user_type": "User", "may_add_connections": False, "can_share": True},
+        }
+    )
+    dumped = snapshot.model_dump(mode="json", exclude_defaults=True, exclude_none=True)
+
+    assert dumped["access"] == {"user_type": "User", "may_add_connections": False, "can_share": True}
+    assert dumped["dashboards"][0]["locked"] is True
+    assert WorkspaceSnapshot.model_validate({"generated_at": 1}).access is None

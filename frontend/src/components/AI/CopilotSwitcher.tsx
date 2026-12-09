@@ -4,10 +4,7 @@ import { getDefaultCopilot } from "~/lib/constants";
 import { getConfig } from "~/lib/runtimeConfig";
 import { type Copilot, useShallowCopilotStore } from "~/lib/state/copilot";
 import { cn } from "~/lib/utils";
-import { showNotification } from "~/lib/utils/toast";
-import { Checkbox } from "../ds/atoms/Checkbox";
 import { Popover } from "../ds/atoms/Popover";
-import { Switch } from "../ds/atoms/Switch";
 import Avatar from "../General/Avatar";
 import Icon from "../Icon";
 import Tooltip from "../Tooltip";
@@ -48,21 +45,14 @@ const AgentTooltipContent = memo(({ agent }: { agent: Copilot }) => {
 });
 
 export default function CopilotSwitcher() {
-  const {
-    selectedCopilot,
-    setSelectedCopilot,
-    orchestrationModeEnabled,
-    setOrchestrationModeEnabled,
-    activeCopilotHolders,
-  } = useShallowCopilotStore((copilot) => ({
-    selectedCopilot: copilot.selectedCopilot,
-    setSelectedCopilot: copilot.setSelectedCopilot,
-    orchestrationModeEnabled: copilot.orchestrationModeEnabled,
-    setOrchestrationModeEnabled: copilot.setOrchestrationModeEnabled,
-    activeCopilotHolders: copilot.externalCopilotHolders.filter(
-      (holder) => holder.enabled !== false,
-    ),
-  }));
+  const { selectedCopilot, setSelectedCopilot, activeCopilotHolders } =
+    useShallowCopilotStore((copilot) => ({
+      selectedCopilot: copilot.selectedCopilot,
+      setSelectedCopilot: copilot.setSelectedCopilot,
+      activeCopilotHolders: copilot.externalCopilotHolders.filter(
+        (holder) => holder.enabled !== false,
+      ),
+    }));
 
   const navigate = useNavigate();
 
@@ -128,71 +118,6 @@ export default function CopilotSwitcher() {
                       </Tooltip>
                       {aiShowCustomCopilotKeyFF && <CopilotUsageInfo />}
                     </div>
-                    <Tooltip
-                      position="top"
-                      message={
-                        <div className="flex flex-col gap-1 leading-4.5">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold">
-                              Enable orchestration feature
-                            </span>
-                          </div>
-                          <span className="text-xs">
-                            {hasHolders ? (
-                              <>
-                                Agent will delegate tasks to
-                                <br />
-                                the available sub-agents.
-                              </>
-                            ) : (
-                              <>
-                                No sub-agents available.
-                                <br />
-                                Add agents to enable orchestration.
-                              </>
-                            )}
-                          </span>
-                        </div>
-                      }
-                    >
-                      <Switch
-                        checked={orchestrationModeEnabled && hasHolders}
-                        disabled={!hasHolders}
-                        aria-label="Toggle orchestration mode"
-                        onCheckedChange={(checked) => {
-                          if (!hasHolders) return;
-
-                          if (!checked) {
-                            setOrchestrationModeEnabled(false);
-                            return showNotification({
-                              message: "Orchestration Disabled",
-                              description:
-                                "Agent will no longer delegate tasks to sub-agents. All queries will be handled directly by the Agent.",
-                              toastType: "info",
-                            });
-                          }
-
-                          setOrchestrationModeEnabled(true);
-                          setSelectedCopilot(defaultCopilot);
-
-                          const agentNames = activeCopilotHolders
-                            .flatMap((holder) => holder.copilots || [])
-                            .map((agent) => agent.name)
-                            .filter(Boolean);
-
-                          const agentList =
-                            agentNames.length > 0
-                              ? agentNames.join(", ")
-                              : "sub-agents";
-
-                          showNotification({
-                            message: "Orchestration Enabled",
-                            description: `Tasks will be automatically routed to the most appropriate sub-agent. Agent can now delegate tasks to the following sub-agents: ${agentList}.`,
-                            toastType: "info",
-                          });
-                        }}
-                      />
-                    </Tooltip>
                   </div>
                 </div>
               </div>
@@ -217,7 +142,6 @@ export default function CopilotSwitcher() {
     );
   }, [
     setSelectedCopilot,
-    orchestrationModeEnabled,
     activeCopilotHolders,
     selectedCopilot,
     setAgentSwitcherPopoverOpen,
@@ -286,22 +210,11 @@ export default function CopilotSwitcher() {
 
 const AgentItem = memo(
   ({ agent, holderUuid }: { agent: Copilot; holderUuid: string }) => {
-    const {
-      orchestrationModeEnabled,
-      isSelected,
-      isAgentEnabled,
-      toggleAgentOrchestration,
-      setSelectedCopilot,
-      setOrchestrationModeEnabled,
-    } = useShallowCopilotStore((s) => ({
-      orchestrationModeEnabled: s.orchestrationModeEnabled,
+    const { isSelected, setSelectedCopilot } = useShallowCopilotStore((s) => ({
       isSelected:
         s.selectedCopilot?.id === agent.id &&
         s.selectedCopilot?.holderUuid === holderUuid,
-      isAgentEnabled: !!s.agentOrchestrationMap[holderUuid]?.includes(agent.id),
-      toggleAgentOrchestration: s.toggleAgentOrchestration,
       setSelectedCopilot: s.setSelectedCopilot,
-      setOrchestrationModeEnabled: s.setOrchestrationModeEnabled,
     }));
 
     const tooltipMessage = useMemo(
@@ -323,10 +236,7 @@ const AgentItem = memo(
           >
             <div
               className="flex items-center gap-2 flex-1 hover:bg-general-bg-secondary rounded px-2 py-1 cursor-pointer"
-              onClick={() => {
-                setSelectedCopilot(agent);
-                if (orchestrationModeEnabled) setOrchestrationModeEnabled(false);
-              }}
+              onClick={() => setSelectedCopilot(agent)}
             >
               <div className="w-3.5 flex justify-center">
                 {isSelected && (
@@ -338,15 +248,6 @@ const AgentItem = memo(
               </span>
             </div>
           </Tooltip>
-          {orchestrationModeEnabled && (
-            <div className="flex-1 flex justify-end pr-1.5">
-              <Checkbox
-                checked={isAgentEnabled}
-                onCheckedChange={() => toggleAgentOrchestration(holderUuid, agent.id)}
-                className="scale-75"
-              />
-            </div>
-          )}
         </div>
       </div>
     );

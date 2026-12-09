@@ -7,11 +7,7 @@ import { getIframeWidget } from "~/lib/iframeWidgetRegistry";
 import { useAppStore, useShallowAppStore } from "~/lib/state/app";
 import { useShallowAuthStore } from "~/lib/state/auth";
 import { useShallowBackendConnectorStore } from "~/lib/state/backendConnector";
-import {
-  type Copilot,
-  type CopilotWidget,
-  useShallowCopilotStore,
-} from "~/lib/state/copilot";
+import { type CopilotWidget, useShallowCopilotStore } from "~/lib/state/copilot";
 import {
   type CopilotWidgetRuntimeState,
   useShallowCopilotDataStore,
@@ -35,14 +31,6 @@ import {
   useWidgetsInCurrentDashboard,
 } from "./useWidgetsInCurrentDashboard";
 import { getWidgetOrigin } from "./utils";
-
-const toFeatureKeys = (features: Copilot["features"]): Record<string, boolean> =>
-  Object.fromEntries(
-    Object.entries(features ?? {}).map(([k, v]) => [
-      k,
-      typeof v === "boolean" ? v : true,
-    ]),
-  );
 
 export function useGetCopilotWidgets() {
   const { id: currentDashboardId = "" } = useParams();
@@ -109,24 +97,14 @@ export function useGetCopilotWidgets() {
     currentSelectedWidgets: state.copilotWidgets?.selectedWidgets || [],
   }));
 
-  const {
-    selectedCopilot,
-    agentOrchestrationMap,
-    orchestrationModeEnabled,
-    externalCopilotHolders,
-    actionHistory,
-    chatMessages,
-    getCurrentChatArtifacts,
-  } = useShallowCopilotStore((s) => ({
-    selectedCopilot: s.selectedCopilot,
-    chatMessages: s.getCurrentChat()?.messages,
-    getCurrentChat: s.getCurrentChat,
-    getCurrentChatArtifacts: s.getCurrentChatArtifacts,
-    orchestrationModeEnabled: s.orchestrationModeEnabled,
-    agentOrchestrationMap: s.agentOrchestrationMap,
-    externalCopilotHolders: s.externalCopilotHolders,
-    actionHistory: s.actionHistory,
-  }));
+  const { selectedCopilot, actionHistory, chatMessages, getCurrentChatArtifacts } =
+    useShallowCopilotStore((s) => ({
+      selectedCopilot: s.selectedCopilot,
+      chatMessages: s.getCurrentChat()?.messages,
+      getCurrentChat: s.getCurrentChat,
+      getCurrentChatArtifacts: s.getCurrentChatArtifacts,
+      actionHistory: s.actionHistory,
+    }));
 
   const getDashboardWidgetByUuid = useWidgetsInCurrentDashboard();
 
@@ -220,41 +198,12 @@ export function useGetCopilotWidgets() {
     dashboardGroups,
   ]);
 
-  const workspaceAgents = useMemo(() => {
-    if (!orchestrationModeEnabled) return [] as NonNullable<WorkspaceStateT["agents"]>;
-    return externalCopilotHolders
-      .flatMap((holder) => {
-        if (holder.enabled === false) return [];
-        return (holder.copilots || []).map((agent) => {
-          const data = {
-            holder_url: selectedCopilot?.id === agent.id ? "local" : holder.url,
-            id: agent.id,
-            name: agent.name,
-            description: agent.description,
-            features: toFeatureKeys(agent.features),
-          };
-          if (
-            selectedCopilot?.id === agent.id ||
-            agentOrchestrationMap[holder.uuid]?.includes(agent.id)
-          )
-            return data;
-        });
-      })
-      .filter(Boolean) as NonNullable<WorkspaceStateT["agents"]>;
-  }, [
-    externalCopilotHolders,
-    agentOrchestrationMap,
-    selectedCopilot?.id,
-    orchestrationModeEnabled,
-  ]);
-
   const state = useMemo(() => {
     const defaultOutput = {
       dashboardWidgets: [] as CopilotWidget[],
       allDashboardWidgets: [] as CopilotWidget[],
       workspaceState: {
         action_history: actionHistory,
-        agents: workspaceAgents,
         current_dashboard_uuid: pageContext === "dashboard" ? currentDashboardId : null,
         current_dashboard_info: null,
         current_page_context: pageContext,
@@ -362,7 +311,6 @@ export function useGetCopilotWidgets() {
     getSideBarItem,
     pageContext,
     actionHistory,
-    workspaceAgents,
     getApiSourceById,
     getWidgetRuntimeState,
     dashboardGroups,

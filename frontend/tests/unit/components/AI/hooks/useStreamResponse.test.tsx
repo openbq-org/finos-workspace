@@ -19,7 +19,6 @@ const tools = vi.hoisted(() => ({
   executeAgentTool: vi.fn(),
   executeWorkspaceTool: vi.fn(),
   continuation: vi.fn(),
-  delegate: vi.fn(),
   query: vi.fn(),
   title: vi.fn(),
   aiEnhancements: false,
@@ -89,7 +88,6 @@ vi.mock("~/components/AI/hooks/useFunctionCall", () => ({
     getParamOptions: vi.fn(),
     addWidgetToDashboard: vi.fn(),
     updateWidgetInDashboard: vi.fn(),
-    assignTasksToAgents: tools.delegate,
     addGenerativeWidget: vi.fn(),
   }),
 }));
@@ -640,68 +638,6 @@ describe("concurrent chats", () => {
         expect.objectContaining({ role: "ai", content: "An answer" }),
       ],
     });
-  });
-
-  it("routes delegated JSON answers and recursive streamed tool calls to the originating chat", async () => {
-    const first = await startAsking();
-    const json = Promise.withResolvers<Response>();
-    const streamReply = (event: string, data: unknown) =>
-      new Response(sse(event, data), {
-        headers: { "Content-Type": "text/event-stream" },
-      });
-    vi.mocked(fetch)
-      .mockReturnValueOnce(json.promise)
-      .mockResolvedValueOnce(
-        streamReply("copilotFunctionCall", {
-          extra_state: {},
-          function: "execute_agent_tool",
-          input_arguments: {
-            server_id: "tools",
-            tool_name: "Risk_get_quote",
-            parameters: {},
-          },
-        }),
-      )
-      .mockResolvedValueOnce(
-        streamReply("copilotMessageChunk", { delta: "Child answer" }),
-      )
-      .mockResolvedValueOnce(
-        streamReply("copilotMessageChunk", { delta: "Parent answer" }),
-      );
-    tools.executeAgentTool.mockResolvedValue([
-      { items: [{ content: "request result" }] },
-    ]);
-    tools.delegate.mockImplementation(async (_tasks, forward) => {
-      for (const id of ["json-child", "stream-child"])
-        await forward("Task", COPILOT.id, { ...COPILOT, id });
-      return [{ status: "success" }];
-    });
-    await first.send("copilotFunctionCall", {
-      function: "assign_tasks_to_agents",
-      extra_state: {},
-      input_arguments: { task_requests: [] },
-    });
-    await switchToSecondChat();
-    json.resolve(Response.json({ price: 12 }));
-    await first.end();
-
-    expect(
-      aiMessages()
-        .filter((m) => !m.isHidden)
-        .map((m) => [m.copilotId, m.content]),
-    ).toEqual([
-      [COPILOT.id, "Task"],
-      ["json-child", '{"price":12}'],
-      [COPILOT.id, "Task"],
-      ["stream-child", "Child answer"],
-      [COPILOT.id, "Parent answer"],
-    ]);
-    for (const [params] of [
-      ...tools.query.mock.calls,
-      ...tools.continuation.mock.calls,
-    ])
-      expect(params.chatUuid).toBe("chat-1");
-    expect(useCopilotStore.getState().getCurrentChat().messages).toEqual([]);
   });
 
   it("continues a pending tool call with the originating chat after a switch", async () => {

@@ -1,17 +1,24 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getWorkspaceTools } from "~/api/workspaceTools.api";
+import { getWorkspaceTools, putDisabledWorkspaceTools } from "~/api/workspaceTools.api";
 import { useAuthStore } from "~/lib/state/auth";
 import { type CopilotAccess, useCopilotAccessStore } from "~/lib/state/copilotAccess";
 import { useMcpToolsStore } from "~/lib/state/mcpTools";
 import {
   getWorkspaceAgentTools,
   resetWorkspaceAgentTools,
+  setWorkspaceToolsDisabled,
+  useWorkspaceToolsServer,
   WORKSPACE_SERVER_ID,
   workspaceToolName,
+  workspaceToolsSwitchedOff,
 } from "~/lib/state/workspaceTools";
 
 vi.mock("~/api/workspaceTools.api", () => ({
   getWorkspaceTools: vi.fn(),
+  putDisabledWorkspaceTools: vi.fn(),
 }));
 
 const URL = "http://localhost:8000/app/workspace-tools";
@@ -30,6 +37,8 @@ const signIn = (uuid: string | undefined) =>
 beforeEach(() => {
   vi.mocked(getWorkspaceTools).mockReset();
   vi.mocked(getWorkspaceTools).mockResolvedValue(TOOLS);
+  vi.mocked(putDisabledWorkspaceTools).mockReset();
+  vi.mocked(putDisabledWorkspaceTools).mockResolvedValue(TOOLS);
   resetWorkspaceAgentTools();
   signIn("user-1");
 });
@@ -104,6 +113,70 @@ describe("the tools of the FINOS Workspace for an agent request", () => {
   });
 });
 
+describe("the tools the user switched off", () => {
+  it("are left out of the agent request, as the API keeps them", async () => {
+    vi.mocked(getWorkspaceTools).mockResolvedValue({
+      ...TOOLS,
+      disabled: ["read_widget"],
+    });
+    expect((await getWorkspaceAgentTools()).map((t) => t.tool_name)).toEqual([
+      "get_widget_data",
+    ]);
+  });
+
+  it("are left out at once, and saved once after the user stops changing them", async () => {
+    await getWorkspaceAgentTools();
+    vi.useFakeTimers();
+    try {
+      setWorkspaceToolsDisabled(["read_widget", "get_widget_data"], true);
+      setWorkspaceToolsDisabled(["get_widget_data"], false);
+      expect((await getWorkspaceAgentTools()).map((t) => t.tool_name)).toEqual([
+        "get_widget_data",
+      ]);
+      expect(putDisabledWorkspaceTools).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1000);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(putDisabledWorkspaceTools).toHaveBeenCalledTimes(1);
+    expect(putDisabledWorkspaceTools).toHaveBeenCalledWith(["read_widget"]);
+  });
+
+  const grantAll = () =>
+    useCopilotAccessStore
+      .getState()
+      .setAccess({ models: [], mcp: [{ server_url: URL, tool_name: "*" }] });
+
+  it("say that the Workspace tools are switched off only when every one of them is", async () => {
+    grantAll();
+    expect(await workspaceToolsSwitchedOff()).toBe(false);
+    setWorkspaceToolsDisabled(["read_widget"], true);
+    expect(await workspaceToolsSwitchedOff()).toBe(false);
+    setWorkspaceToolsDisabled(["get_widget_data"], true);
+    expect(await workspaceToolsSwitchedOff()).toBe(true);
+  });
+
+  it("say that the tools are switched off for a user whose roles give none of them", async () => {
+    grantAll();
+    vi.mocked(getWorkspaceTools).mockResolvedValue({ ...TOOLS, tools: [] });
+    expect(await workspaceToolsSwitchedOff()).toBe(true);
+  });
+
+  it("say that the tools are switched off when the user's grants allow none of them", async () => {
+    useCopilotAccessStore.getState().setAccess({
+      models: [],
+      mcp: [{ server_url: "https://docs.example.com/mcp", tool_name: "*" }],
+    });
+    expect(await workspaceToolsSwitchedOff()).toBe(true);
+  });
+
+  it("do not say that the tools are switched off when they could not be loaded", async () => {
+    grantAll();
+    vi.mocked(getWorkspaceTools).mockRejectedValue(new Error("offline"));
+    expect(await workspaceToolsSwitchedOff()).toBe(false);
+  });
+});
+
 describe("the tools of the agent request", () => {
   const grants = (mcp: CopilotAccess["mcp"]): CopilotAccess => ({
     models: [],
@@ -174,5 +247,67 @@ describe("the tools of the agent request", () => {
       );
 
     expect(await useMcpToolsStore.getState().getEnabledToolsForAgent()).toEqual([]);
+  });
+});
+
+describe("the Workspace Tools server of the AI Library", () => {
+  const renderServer = () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+    return renderHook(() => useWorkspaceToolsServer(), { wrapper });
+  };
+
+  it("has the tools, name and instructions the FINOS Workspace describes", async () => {
+    const annotated = {
+      ...TOOLS,
+      name: "FINOS Workspace MCP",
+      instructions: "Call get_workspace_snapshot first.",
+      tools: [
+        { ...TOOLS.tools[0], annotations: { readOnlyHint: true } },
+        TOOLS.tools[1],
+      ],
+    };
+    vi.mocked(getWorkspaceTools).mockResolvedValue(annotated);
+
+    const { result } = renderServer();
+
+    expect(result.current.status).toBe("pending");
+    await waitFor(() => expect(result.current.status).toBe("success"));
+    expect(result.current.name).toBe("FINOS Workspace MCP");
+    expect(result.current.instructions).toBe("Call get_workspace_snapshot first.");
+    expect(result.current.tools.map((tool) => tool.name)).toEqual([
+      "get_widget_data",
+      "read_widget",
+    ]);
+    expect(result.current.tools[0].annotations?.readOnlyHint).toBe(true);
+  });
+
+  it("shares the request with the agent's tools", async () => {
+    const { result } = renderServer();
+    await waitFor(() => expect(result.current.status).toBe("success"));
+
+    await getWorkspaceAgentTools();
+
+    expect(getWorkspaceTools).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not asked for without a signed-in user", () => {
+    signIn(undefined);
+    const { result } = renderServer();
+
+    expect(result.current.status).toBe("pending");
+    expect(result.current.tools).toEqual([]);
+    expect(getWorkspaceTools).not.toHaveBeenCalled();
+  });
+
+  it("reports an error when the FINOS Workspace cannot say", async () => {
+    vi.mocked(getWorkspaceTools).mockRejectedValueOnce(new Error("offline"));
+
+    const { result } = renderServer();
+
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.tools).toEqual([]);
+    expect(result.current.name).toBeNull();
   });
 });

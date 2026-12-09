@@ -6,6 +6,7 @@ import type { WorkspaceClient } from "../../../src/auth/workspace-client.ts";
 import { loadConfig } from "../../../src/lib/config.ts";
 import { PROCESS_METRICS, registry, renderMetrics } from "../../../src/lib/metrics.ts";
 import { createLocalStore } from "../../../src/lib/store.ts";
+import { openApiPathOf } from "../../../src/lib/openapi.ts";
 import { collectReference, renderOpenApi, renderReference } from "../../../scripts/reference/index.ts";
 
 const ENV = {
@@ -73,7 +74,7 @@ describe("the reference data", () => {
     };
     expect(document.openapi).toBe("3.1.0");
 
-    const served = app.routes.filter((route) => route.method !== "ALL").map((route) => `${route.method} ${route.path}`);
+    const served = app.routes.filter((route) => route.method !== "ALL").map((route) => `${route.method} ${openApiPathOf(route.path)}`);
     const described = Object.entries(document.paths).flatMap(([path, item]) =>
       Object.keys(item).map((method) => `${method.toUpperCase()} ${path}`),
     );
