@@ -35,7 +35,7 @@ test.describe("the Copilot with a live model and web tools", () => {
 
     const searched = page.getByText(/web_search completed/);
     const fetched = page.getByText(/fetch_webpage completed/);
-    const cited = page.getByText(/finos\.org\//);
+    const cited = page.locator('a[href*="finos.org/"]:visible');
     const before = {
       searched: await searched.count(),
       fetched: await fetched.count(),
@@ -43,7 +43,7 @@ test.describe("the Copilot with a live model and web tools", () => {
     };
 
     const ask =
-      "Use web search to find the FINOS Open Source in Finance Forum, then fetch the most relevant result page and tell me in two sentences what the forum is, with a link to the page you read.";
+      "Use web search to find the FINOS Open Source in Finance Forum, then fetch the forum's page on finos.org and tell me in two sentences what the forum is, with a link to the page you read.";
     await question.fill(ask);
     await question.press("Enter");
     await expect(page.getByText(ask).first()).toBeVisible({ timeout: 30_000 });

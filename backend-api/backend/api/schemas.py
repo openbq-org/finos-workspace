@@ -719,6 +719,9 @@ class UserAdminReturn(BaseModel, extra="ignore"):  # type: ignore[call-arg]
         description="The state of the account: `active`, `pending`, `revoked` or `expired`.",
     )
     permissions_uuid: UUID | None = Field(None, description="The UUID of the user's permissions map.")
+    is_superuser: bool = Field(
+        False, description="Whether the user is a superuser, whom only a superuser may manage."
+    )
     source: UserSourceType = Field(description="Whether the entry is a `user` or an `invite`.")
 
 

@@ -11,6 +11,7 @@ export interface User {
   last_active: null | string;
   permissions_uuid: string;
   source: UserSources;
+  is_superuser?: boolean;
 }
 
 export interface CreateUserDTO {

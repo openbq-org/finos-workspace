@@ -198,10 +198,10 @@ An approved plugin is available to nobody until an organization enables it and a
 
 1. On the same page, under **Enabled for**, turn on the switch of your organization.
 2. In the admin sidebar, select **Roles and Access**.
-3. Open the **Widget plugins** action of a role that you hold, such as Agent User. The dialog lists **Row table**.
-4. Tick **All widgets of this plugin** and select **Save**.
+3. Hover a role that you hold, such as Agent User, select its **Edit permissions** icon and open the tab **Widget plugins**. The tab lists **Row table**.
+4. Tick **All widgets of this plugin**, select **Save changes**, and confirm with **Yes, Continue**.
 
-A message says "Widget plugin access saved".
+A message says "Role permissions updated".
 
 :::note
 

@@ -103,7 +103,7 @@ export const PERMISSION_TABS = [
   },
   {
     value: "data-connectors",
-    label: "Widgets",
+    label: "Connections",
     icon: "data-connectors-icon",
   },
   {
@@ -114,3 +114,23 @@ export const PERMISSION_TABS = [
 ] as const;
 
 export type PossibleTabValues = (typeof PERMISSION_TABS)[number]["value"];
+
+export const ACCESS_TABS = [
+  {
+    value: "agents",
+    label: "Agents",
+    icon: "sparkles-icon",
+  },
+  {
+    value: "mcp",
+    label: "MCP servers",
+    icon: "mcp",
+  },
+  {
+    value: "plugins",
+    label: "Widget plugins",
+    icon: "cube-01",
+  },
+] as const;
+
+export type AccessTabValue = (typeof ACCESS_TABS)[number]["value"];

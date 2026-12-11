@@ -34,13 +34,33 @@ const USERS: User[] = [
     email: "bob@example.com",
     status: "pending",
   }),
+  makeUser({
+    uuid: "u3",
+    first_name: "Carol",
+    last_name: "Clark",
+    email: "carol@example.com",
+    permissions_uuid: "admin-map",
+  }),
+  makeUser({
+    uuid: "u4",
+    first_name: "Dan",
+    last_name: "Diaz",
+    email: "dan@example.com",
+    is_superuser: true,
+  }),
 ];
+
+const access = vi.hoisted(() => ({ isSuperuser: false }));
+
+vi.mock("~/hooks/useEntityAdmin", () => ({
+  useIsEntityAdmin: () => ({ isEntityAdmin: access.isSuperuser, isLoading: false }),
+}));
 
 vi.mock("~/components/AdminRoles/adminUseQueries", () => ({
   useUsers: () => ({ data: USERS, isLoading: false, isError: false, error: null }),
   useEntityMap: () => ({ data: [] }),
   useEntityRoles: () => ({ data: [] }),
-  buildEntityNameMap: () => new Map(),
+  buildEntityNameMap: () => new Map([["admin-map", "Admin"]]),
   buildUserRolesMap: () => new Map(),
 }));
 
@@ -51,8 +71,10 @@ vi.mock("~/components/LayoutAuth/Skeleton/SettingsLayout", () => ({
 }));
 
 vi.mock("~/components/AdminUsers/AdminUserDetailsDialog", () => ({
-  default: ({ user }: { user: User }) => (
-    <div data-testid="user-details-dialog">{user.email}</div>
+  default: ({ user, readOnly }: { user: User; readOnly?: boolean }) => (
+    <div data-testid="user-details-dialog" data-read-only={String(!!readOnly)}>
+      {user.email}
+    </div>
   ),
 }));
 
@@ -67,6 +89,7 @@ import AdminUsers from "~/routes/admin/users";
 let originalRO: typeof ResizeObserver;
 
 beforeEach(() => {
+  access.isSuperuser = false;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
     width: 1000,
     height: 500,
@@ -125,15 +148,40 @@ describe("AdminUsers", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("reveals a per-row edit action that opens the details dialog", async () => {
+  it("lets an admin edit users and developers, and only view admins and superusers", async () => {
     renderPage();
     await waitFor(() => expect(screen.getByText("Alice Anderson")).toBeInTheDocument());
 
     const editButtons = screen.getAllByRole("button", { name: "Edit user" });
+    const viewButtons = screen.getAllByRole("button", { name: "View user" });
     expect(editButtons).toHaveLength(2);
+    expect(viewButtons).toHaveLength(2);
 
     fireEvent.click(editButtons[0]);
-    expect(screen.getByTestId("user-details-dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("user-details-dialog")).toHaveAttribute(
+      "data-read-only",
+      "false",
+    );
+  });
+
+  it("opens an admin read-only for a plain admin", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByText("Carol Clark")).toBeInTheDocument());
+
+    fireEvent.click(screen.getAllByRole("button", { name: "View user" })[0]);
+    expect(screen.getByTestId("user-details-dialog")).toHaveAttribute(
+      "data-read-only",
+      "true",
+    );
+  });
+
+  it("lets a superuser edit everyone", async () => {
+    access.isSuperuser = true;
+    renderPage();
+    await waitFor(() => expect(screen.getByText("Dan Diaz")).toBeInTheDocument());
+
+    expect(screen.getAllByRole("button", { name: "Edit user" })).toHaveLength(4);
+    expect(screen.queryByRole("button", { name: "View user" })).not.toBeInTheDocument();
   });
 
   it("filters rows via the debounced search", async () => {

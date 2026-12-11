@@ -37,6 +37,8 @@ const mockState = vi.hoisted(() => {
     catalog: {} as Record<string, Record<string, unknown>>,
     customFeatureStates: {} as Record<string, boolean | string>,
     workspaceToolsOff: false,
+    skillsCatalog: [] as Record<string, unknown>[],
+    refreshPluginSkills: vi.fn(),
   };
 });
 
@@ -126,12 +128,15 @@ vi.mock("~/lib/state/skillsLibrary", () => ({
     selector: (state: Record<string, unknown>) => unknown,
   ) =>
     selector({
-      getSkillsCatalog: () => [],
+      getSkillsCatalog: () => mockState.skillsCatalog,
       getSkillBySlug: () => undefined,
       skills: [],
     }),
 }));
 vi.mock("~/lib/utils", () => ({ extractUrlsFromText: () => [] }));
+vi.mock("~/hooks/usePlugins", () => ({
+  refreshPluginSkills: () => mockState.refreshPluginSkills(),
+}));
 
 import { useAiFetchRequestInit } from "~/components/AI/hooks/useAiFetchRequestInit";
 import type { ArtifactT, CopilotWidget } from "~/lib/state/copilot";
@@ -182,6 +187,8 @@ describe("useAiFetchRequestInit", () => {
     mockState.selectedCopilot.features["mcp-tools"] = false;
     mockState.customFeatureStates = {};
     mockState.workspaceToolsOff = false;
+    mockState.skillsCatalog = [];
+    mockState.refreshPluginSkills.mockReset().mockResolvedValue(undefined);
     delete (mockState.selectedCopilot.features as Record<string, unknown>).model;
     useCopilotAccessStore.setState({ access: null });
   });
@@ -430,6 +437,19 @@ describe("useAiFetchRequestInit", () => {
     mockState.selectedCopilot.features["mcp-tools"] = false;
     for (const payload of await getPayloads())
       expect(payload.widgets.extra).toEqual([mockState.allWidget]);
+  });
+
+  it("sends the skills as the API gives them when the request is built", async () => {
+    mockState.skillsCatalog = [{ slug: "old-chart", description: "Old charts" }];
+    mockState.refreshPluginSkills.mockImplementation(async () => {
+      mockState.skillsCatalog = [{ slug: "maps", description: "Maps" }];
+    });
+
+    const payloads = await getPayloads();
+
+    expect(mockState.refreshPluginSkills).toHaveBeenCalledTimes(2);
+    for (const payload of payloads)
+      expect(payload.skills_catalog).toEqual([{ slug: "maps", description: "Maps" }]);
   });
 
   it("sends a picked skill of the agent's by its slug, without instructions", async () => {

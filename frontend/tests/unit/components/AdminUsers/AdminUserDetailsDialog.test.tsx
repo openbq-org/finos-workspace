@@ -215,6 +215,34 @@ describe("AdminUserDetailsDialog", () => {
     expect(screen.queryByTestId("reset-password-dialog")).not.toBeInTheDocument();
   });
 
+  it("shows an admin read-only, with no actions and no save", () => {
+    renderWithQueryClient(
+      <AdminUserDetailsDialog
+        user={{ ...mockUser, permissions_uuid: ADMIN_MAP }}
+        onClose={vi.fn()}
+        readOnly
+      />,
+    );
+
+    expect(screen.getByTestId("read-only-note")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Select type" })).toBeDisabled();
+    expect(screen.queryByTestId("delete-account-button")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("reset-password-button")).not.toBeInTheDocument();
+    expect(screen.queryByText("Save")).not.toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("button", { name: "Close" })
+        .some((button) => button.textContent === "Close"),
+    ).toBe(true);
+  });
+
+  it("has no roles and permissions block", () => {
+    renderWithQueryClient(<AdminUserDetailsDialog user={mockUser} onClose={vi.fn()} />);
+
+    expect(screen.queryByText("Roles / Permissions")).not.toBeInTheDocument();
+    expect(screen.queryByText("Edit permissions")).not.toBeInTheDocument();
+  });
+
   it("opens and closes remove user from organization dialog", () => {
     renderWithQueryClient(<AdminUserDetailsDialog user={mockUser} onClose={vi.fn()} />);
 

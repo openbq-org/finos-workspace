@@ -227,13 +227,12 @@ describe("RoleDialog", () => {
     const LIMITS = ["Agent calls per day", "Agent tokens per day", "Upload size (GB)"];
     const SEARCH_WEB = "Agent may search the web (SEARCH_WEB)";
     const FETCH_FROM_WEB = "Agent may read pages from the web (FETCH_FROM_WEB)";
-    const checkbox = (name: string) => screen.getByRole("checkbox", { name });
     const sharingSelect = () =>
       within(screen.getByText("Sharing").parentElement as HTMLElement).getByRole(
         "combobox",
       );
 
-    it("starts a new role with no sharing, no limits and the web tools on", () => {
+    it("starts a new role with no sharing and no limits", () => {
       renderDialog();
 
       expect(sharingSelect()).toHaveTextContent("None");
@@ -242,8 +241,17 @@ describe("RoleDialog", () => {
         expect(field(label)).toBeDisabled();
         expect(field(label).value).toBe("");
       }
-      expect(checkbox(SEARCH_WEB)).toBeChecked();
-      expect(checkbox(FETCH_FROM_WEB)).toBeChecked();
+    });
+
+    it("leaves the web tools to Setup Permissions", () => {
+      renderDialog({ mode: "edit", initialData: role });
+
+      expect(
+        screen.queryByRole("checkbox", { name: SEARCH_WEB }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("checkbox", { name: FETCH_FROM_WEB }),
+      ).not.toBeInTheDocument();
     });
 
     it("shows the settings of the role it edits, a null limit as no limit", () => {
@@ -255,8 +263,6 @@ describe("RoleDialog", () => {
       expect(noLimit("Agent tokens per day")).toBeChecked();
       expect(field("Agent tokens per day")).toBeDisabled();
       expect(field("Upload size (GB)").value).toBe("2");
-      expect(checkbox(SEARCH_WEB)).toBeChecked();
-      expect(checkbox(FETCH_FROM_WEB)).not.toBeChecked();
     });
 
     it("offers the three sharing levels", async () => {
@@ -269,7 +275,7 @@ describe("RoleDialog", () => {
       ).toEqual(["None", "Receive only", "Can share"]);
     });
 
-    it("creates a role with the limits typed, the others as no limit", async () => {
+    it("creates a role with the limits typed, the others as no limit, the web tools on", async () => {
       renderDialog();
       await typeName("Sharers");
       await userEvent.click(sharingSelect());
@@ -278,7 +284,6 @@ describe("RoleDialog", () => {
       await userEvent.type(field("Agent tokens per day"), "5000");
       await userEvent.click(noLimit("Upload size (GB)"));
       await userEvent.type(field("Upload size (GB)"), "3");
-      await userEvent.click(checkbox(SEARCH_WEB));
 
       const save = screen.getByRole("button", { name: /^create role$/i });
       await waitFor(() => expect(save).toBeEnabled());
@@ -291,7 +296,7 @@ describe("RoleDialog", () => {
         copilot_calls_day: null,
         copilot_tokens_day: 5000,
         upload_size_gb: 3,
-        search_web: false,
+        search_web: true,
         fetch_from_web: true,
       });
     });
@@ -390,7 +395,10 @@ describe("RoleDialog", () => {
       await waitFor(() => {
         expect(screen.getByText("Unsaved")).toBeInTheDocument();
       });
-      expect(screen.queryByText("Alice Admin")).not.toBeInTheDocument();
+      const groupOf = (name: RegExp) =>
+        within(screen.getByRole("heading", { name }).closest("section") as HTMLElement);
+      expect(groupOf(/^Members/).queryByText("Alice Admin")).not.toBeInTheDocument();
+      expect(groupOf(/^Not in this role/).getByText("Alice Admin")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled();
     });
   });

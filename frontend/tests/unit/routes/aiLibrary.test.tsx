@@ -20,6 +20,9 @@ vi.mock("~/components/AI/SkillsTab", () => ({
   SkillsTab: () => <div data-testid="skills-tab">SkillsTab content</div>,
 }));
 
+const refreshPluginSkills = vi.hoisted(() => vi.fn());
+vi.mock("~/hooks/usePlugins", () => ({ refreshPluginSkills }));
+
 vi.mock("~/lib/utils", () => ({
   cn: (...args: unknown[]) => args.filter(Boolean).join(" "),
 }));
@@ -32,6 +35,12 @@ const renderWithRouter = (initialRoute = "/app/ai-library") =>
   );
 
 describe("AILibrary", () => {
+  it("refreshes the skills once when it opens", () => {
+    refreshPluginSkills.mockClear();
+    renderWithRouter();
+    expect(refreshPluginSkills).toHaveBeenCalledTimes(1);
+  });
+
   it("shows 'AI Library' header text", () => {
     renderWithRouter();
     expect(screen.getByText("AI Library")).toBeInTheDocument();

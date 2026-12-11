@@ -12,7 +12,7 @@ A backend reaches the other people of your organization only through a role. Thi
 1. Open the admin area at `/admin` and select Roles and Access.
 2. Select Edit permissions above the table. The dialog Setup Permissions opens.
 3. Choose the role in the selector at the top left. The dialog loads what the role grants now.
-4. Open the tab Widgets. The group Backend Widgets lists the backends that you connected and the backends of your organization. Each backend has a menu with the values Access and No Access.
+4. Open the tab Connections. The group Backend Widgets lists the backends that you connected and the backends of your organization. Each backend has a menu with the values Access and No Access.
 5. Set the backend to Access. Setting it to No Access instead resets all of its widgets to No Access and disables their menus. Select the arrow in front of the backend to open its widgets, and set each widget that the role may use to Access, because the backend's own setting does not grant any widget by itself.
 6. Select Save changes.
 
@@ -34,7 +34,7 @@ The apps of a backend follow the same rule on the tab Apps, and a person whose r
 
 ## Check the result
 
-Open the profile of a person who has the role and expand the section Roles / Permissions, which counts the apps, widgets, agents and prompts that the person's roles grant, or sign in as such a person and open a dashboard that uses the widgets. The roles that a person holds are listed in the table of users, and a role's members are shown as avatars in the table of roles.
+Open Setup Permissions again and choose the role to see what it grants, or sign in as a person who has the role and open a dashboard that uses the widgets. The roles that a person holds are listed in the table of users and in the person's User Profile, and a role's members are shown as avatars in the table of roles.
 
 ## Remove access
 

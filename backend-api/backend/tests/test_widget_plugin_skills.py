@@ -3,6 +3,8 @@ from sqlalchemy import delete
 
 from api import models
 from api.widget_plugins import service
+from api.widget_plugins.discovery import sha256_file
+from tests.fixtures.base import settings
 from tests.fixtures.widget_plugins import (
     ADMIN_ENTITY,
     approve,
@@ -38,7 +40,7 @@ async def package(
 
 
 async def skills_of(client) -> list[dict]:
-    response = await client.request("DELETE", "/app/skills", json=[])
+    response = await client.get("/app/skills")
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -214,3 +216,62 @@ class TestTheReview:
         await rescan(superuser)
         same = version_view(await plugin_view(superuser), "1.2.0")["review"]
         assert next(i for i in same if i["family"] == "skills")["added"] is False
+
+    @pytest.mark.asyncio
+    async def test_a_superuser_reads_the_text_of_a_skill_before_approving_it(self, member, superuser, plugins_dir):
+        directory = await package(plugins_dir, forecast())
+        await rescan(superuser)
+        [item] = [i for i in version_view(await plugin_view(superuser))["review"] if i["family"] == "skills"]
+
+        response = await superuser.get(f"/plugins/test-chart/versions/1.0.0/skills/{item['slug']}")
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "slug": "forecast-charts",
+            "description": "How to draw a forecast",
+            "file": "skills/forecast.md",
+            "sha256": sha256_file(directory / "skills" / "forecast.md"),
+            "text": SKILL.decode(),
+        }
+        assert (await member.get("/plugins/test-chart/versions/1.0.0/skills/forecast-charts")).status_code == 403
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/plugins/test-chart/versions/1.0.0/skills/other-skill",
+            "/plugins/test-chart/versions/9.9.9/skills/forecast-charts",
+            "/plugins/no-such-plugin/versions/1.0.0/skills/forecast-charts",
+        ],
+    )
+    async def test_an_unknown_skill_version_or_plugin_is_not_found(self, superuser, plugins_dir, path):
+        await package(plugins_dir, forecast())
+        await rescan(superuser)
+
+        assert (await superuser.get(path)).status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_a_skill_file_changed_since_the_scan_is_not_shown(self, superuser, plugins_dir):
+        directory = await package(plugins_dir, forecast())
+        await rescan(superuser)
+        (directory / "skills" / "forecast.md").write_bytes(b"# Changed after the scan\n")
+
+        response = await superuser.get("/plugins/test-chart/versions/1.0.0/skills/forecast-charts")
+
+        assert response.status_code == 409
+        assert "rescan" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_a_version_in_development_shows_the_skill_as_it_is_now(self, superuser, plugins_dir, monkeypatch):
+        monkeypatch.setattr(settings, "MODE", "local")
+        directory = await package(plugins_dir, forecast())
+        await rescan(superuser)
+        await approve(superuser)
+        started = await superuser.post("/plugins/test-chart/versions/1.0.0/develop", json={"bump": "patch"})
+        assert started.status_code == 200, started.text
+        (directory.parent / "1.0.1" / "skills" / "forecast.md").write_bytes(b"# Edited in development\n")
+
+        response = await superuser.get("/plugins/test-chart/versions/1.0.1/skills/forecast-charts")
+
+        assert response.status_code == 200, response.text
+        assert response.json()["text"] == "# Edited in development\n"

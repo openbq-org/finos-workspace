@@ -25,7 +25,9 @@ Open the plugin. The review shows:
 - whether its files are intact,
 - which network the frame can reach,
 - where its egress goes,
-- what runs on the server.
+- what runs on the server,
+- what the agent can show in the chat,
+- the skills it gives the agent, each with its full text.
 
 It starts with every host that the frame can send its data to, and it rates each directive. [Plugin frame policy](../../reference/plugins/frame-policy.mdx) describes the ratings.
 
@@ -40,7 +42,11 @@ Approve it. Every request that the version adds to what the active version alrea
 - a secret,
 - a backend route,
 - a data source,
-- the pseudonymous id.
+- the pseudonymous id,
+- an artifact,
+- a skill.
+
+Read the text of each skill before you acknowledge it: the agent follows it in every chat of the organizations that the plugin is enabled for. The review opens the text of a skill that the version adds or changes, and keeps an unchanged one closed until you open it. The text shown is the file that the scan hashed; when the file changed since then, the review says so and you rescan.
 
 The approval binds to the digest that you reviewed. The first approval also enables the plugin at the deployment.
 
@@ -65,7 +71,7 @@ You can narrow a plugin, but never widen it.
 
 ### 2. Grant it to roles
 
-Select **Admin → Roles and Access** and use the role's **Widget plugins** action. Grant either all of the plugin's widget types or only chosen ones. Members of those roles then see the widgets.
+Select **Admin → Roles and Access**, open the role's **Edit permissions** action and its tab **Widget plugins**. Grant either all of the plugin's widget types or only chosen ones. Members of those roles then see the widgets.
 
 Admins use a plugin through a role like everyone else.
 

@@ -1,9 +1,11 @@
 import * as TabsPrimitive from "@radix-ui/react-tabs";
+import { useEffect } from "react";
 import { AIAgentsTab } from "~/components/AI/AIAgentsTab";
 import { MCPServersTab } from "~/components/AI/MCPServersTab";
 import { PromptsTab } from "~/components/AI/PromptsTab";
 import { SkillsTab } from "~/components/AI/SkillsTab";
 import { SettingsLayout } from "~/components/LayoutAuth/Skeleton/SettingsLayout";
+import { refreshPluginSkills } from "~/hooks/usePlugins";
 
 const AI_TABS = [
   { label: "AI Agents", id: "ai-agents" },
@@ -13,6 +15,10 @@ const AI_TABS = [
 ];
 
 export default function AILibrary() {
+  useEffect(() => {
+    void refreshPluginSkills();
+  }, []);
+
   return (
     <SettingsLayout title="AI Library" tabs={AI_TABS} defaultTab="ai-agents">
       <TabsPrimitive.Content

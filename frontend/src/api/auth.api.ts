@@ -582,6 +582,12 @@ export const getUserPrompts = async (): Promise<Prompt[]> => {
   return data;
 };
 
+export const getUserSkills = async (): Promise<Skill[]> => {
+  const { data } = await apiClient.get<Skill[]>("/app/skills");
+  if (!Array.isArray(data)) throw new Error("The skills response is not a list");
+  return data;
+};
+
 export const createUserSkill = async (skill: SkillCreate) => {
   const { data } = await apiClient
     .post<Skill[]>("/app/skills", skill)

@@ -1,11 +1,9 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { useUserResourcePermissions } from "~/hooks/useUserResourcePermissions";
 import { useShallowBackendConnectorStore } from "~/lib/state/backendConnector";
-import { useShallowThemeStore } from "~/lib/state/theme";
 import type { WidgetItem } from "../WidgetMenu";
 
 export default function UseSharedResources() {
-  const search = useShallowThemeStore((s) => s.search);
   const { getApiSourceById, getStoredFileById } = useShallowBackendConnectorStore(
     (s) => ({
       getApiSourceById: s.getApiSourceById,
@@ -13,11 +11,7 @@ export default function UseSharedResources() {
     }),
   );
 
-  const { data: sharedResources, refetch } = useUserResourcePermissions();
-
-  useEffect(() => {
-    if (search) refetch();
-  }, [search]);
+  const { data: sharedResources } = useUserResourcePermissions();
 
   const sharedWidgets = useMemo(() => {
     const { backends = [], files = [] } = sharedResources || {};

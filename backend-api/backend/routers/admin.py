@@ -216,8 +216,8 @@ async def revoke_register_user(
     description=(
         "Takes the user out of the organization: the user is left without a permissions map, the shares between the "
         "user and the organization's other users are removed in both directions, and every session of the user ends. "
-        "Answers 404 when the user is not found in the admin's organization and 403 when the user is a superuser, "
-        "because only a superuser may manage one."
+        "Answers 404 when the user is not found in the admin's organization and 403 when the user is an admin or a "
+        "superuser, because only a superuser may manage one."
     ),
 )
 async def remove_user(
@@ -227,7 +227,7 @@ async def remove_user(
     admin: Annotated[Row, Depends(auth_helpers.get_current_admin)],
 ):
     await ensure_user_in_admin_entity(db, admin, user_uuid)
-    await ensure_not_superuser_target(db, admin, user_uuid)
+    await ensure_manageable_target(db, admin, user_uuid)
     maps = None
     if not admin.is_superuser:
         admin_result = await get_admin_entity(db, admin.permissions_uuid)
@@ -246,7 +246,7 @@ async def remove_user(
     description=(
         "Deletes the user's account: every session of the user ends, the account is marked as deleted, and its email, "
         "username and password are overwritten. Answers 404 when the user is not found in the admin's organization and "
-        "403 when the user is a superuser, because only a superuser may manage one."
+        "403 when the user is an admin or a superuser, because only a superuser may manage one."
     ),
 )
 @limiter.limit(LIMIT_DEFAULT, exempt_when=exempt_service_token)
@@ -257,7 +257,7 @@ async def delete_user(
     admin: Annotated[Row, Depends(auth_helpers.get_current_admin)],
 ):
     await ensure_user_in_admin_entity(db, admin, user_uuid)
-    await ensure_not_superuser_target(db, admin, user_uuid)
+    await ensure_manageable_target(db, admin, user_uuid)
     result = await app_helpers.delete_user(db, user_uuid)
     return SuccessReturn.from_bool(result)
 
@@ -268,8 +268,8 @@ async def delete_user(
     summary="Change a user's type",
     description=(
         "Moves the user to another permissions map of the admin's organization, which changes the user's type. Answers "
-        "403 when the map belongs to another organization or the user is a superuser, and 404 when the user is not "
-        "found."
+        "403 when the map belongs to another organization or the user is an admin or a superuser, because only a "
+        "superuser may manage one, and 404 when the user is not found."
     ),
 )
 @limiter.limit(LIMIT_DEFAULT, exempt_when=exempt_service_token)
@@ -281,7 +281,7 @@ async def update_user(
     admin: Annotated[Row, Depends(auth_helpers.get_current_admin)],
 ):
     await ensure_user_in_admin_entity(db, admin, user_uuid)
-    await ensure_not_superuser_target(db, admin, user_uuid)
+    await ensure_manageable_target(db, admin, user_uuid)
     admin_query = (
         select(Entity.uuid)
         .select_from(PermissionsEntityMap)
@@ -543,17 +543,25 @@ async def ensure_user_in_admin_entity(
         raise HTTPException(403, detail="Cannot manage users outside your organization")
 
 
-async def ensure_not_superuser_target(
+async def ensure_manageable_target(
     db: AsyncSession, admin: User, user_uuid: UUID
 ) -> None:
     if admin.is_superuser:
         return
 
-    target_is_superuser = (
-        await db.execute(select(User.is_superuser).where(User.uuid == user_uuid))
-    ).scalar_one_or_none()
-    if target_is_superuser:
-        raise HTTPException(403, detail="Only superusers can manage superusers")
+    target = (
+        await db.execute(
+            select(User.is_superuser, PermissionsEntityMap.name)
+            .join(
+                PermissionsEntityMap,
+                PermissionsEntityMap.uuid == User.permissions_uuid,
+                isouter=True,
+            )
+            .where(User.uuid == user_uuid)
+        )
+    ).first()
+    if target and (target.is_superuser or target.name == models.ADMIN_TYPE):
+        raise HTTPException(403, detail="Only superusers can manage admins")
 
 
 @router.post(
@@ -562,8 +570,8 @@ async def ensure_not_superuser_target(
     summary="Reset a user's daily Copilot usage",
     description=(
         "Sets the user's counters of Copilot calls and Copilot tokens for the day to zero. Answers 404 when the user is "
-        "not found in the admin's organization and 403 when the user is a superuser, because only a superuser may "
-        "manage one."
+        "not found in the admin's organization and 403 when the user is an admin or a superuser, because only a "
+        "superuser may manage one."
     ),
 )
 @limiter.limit(LIMIT_DEFAULT, exempt_when=exempt_service_token)
@@ -574,7 +582,7 @@ async def post_reset_usage(
     admin: Annotated[User, Depends(auth_helpers.get_current_admin)],
 ):
     await ensure_user_in_admin_entity(db, admin, user_uuid)
-    await ensure_not_superuser_target(db, admin, user_uuid)
+    await ensure_manageable_target(db, admin, user_uuid)
 
     await db.execute(
         update(models.UserUsage)
@@ -593,7 +601,8 @@ async def post_reset_usage(
     description=(
         "Replaces the user's password with a random one that nobody knows, ends every session of the user, and returns "
         "a single-use link, valid until `expires_at`, at which the user chooses a new password. Answers 404 when the "
-        "user is not found, and 403 when the user is outside the admin's organization or is a superuser."
+        "user is not found, and 403 when the user is outside the admin's organization or is an admin or a superuser, "
+        "because only a superuser may manage one."
     ),
 )
 @limiter.limit(LIMIT_DEFAULT, exempt_when=exempt_service_token)
@@ -617,7 +626,7 @@ async def post_reset_password(
             raise HTTPException(
                 403, detail="Cannot reset password for users outside your organization"
             )
-    await ensure_not_superuser_target(db, admin, user_uuid)
+    await ensure_manageable_target(db, admin, user_uuid)
     return await administration.reset_password(db, user_uuid)
 
 
@@ -627,7 +636,8 @@ async def post_reset_password(
     summary="Reset a user's two-factor authentication",
     description=(
         "Removes the user's authenticator secret, deactivates two-factor authentication for the user, and ends every "
-        "session of the user. Answers 403 when the user is outside the admin's organization or is a superuser."
+        "session of the user. Answers 403 when the user is outside the admin's organization or is an admin or a "
+        "superuser, because only a superuser may manage one."
     ),
 )
 @limiter.limit(LIMIT_DEFAULT, exempt_when=exempt_service_token)
@@ -651,7 +661,7 @@ async def post_reset_2fa(
             raise HTTPException(
                 403, detail="Cannot reset 2FA for users outside your organization"
             )
-    await ensure_not_superuser_target(db, admin, user_uuid)
+    await ensure_manageable_target(db, admin, user_uuid)
     update_query = (
         update(User)
         .where(User.uuid == user_uuid)

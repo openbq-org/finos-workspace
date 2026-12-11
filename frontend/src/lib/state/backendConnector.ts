@@ -48,6 +48,7 @@ import type { TabLayout } from "../templates";
 import { createParamDefs, dispatchSaveState, getJsonWidget } from "../utils";
 
 let validateApiSourceWorker: Worker | null = null;
+let validateApiSourceWorkerFailed = false;
 
 const SOURCE_FRESH_MS = 30 * 60 * 1000;
 
@@ -705,7 +706,7 @@ export const useBackendConnectorStore = createWithEqualityFn<BackendConnectorSto
             onMessage({ data: processWorkerResults(results) } as MessageEvent);
           };
 
-          if (import.meta.env.VITEST) {
+          if (import.meta.env.VITEST || validateApiSourceWorkerFailed) {
             await fallbackToMainThread();
             return true;
           }
@@ -717,6 +718,9 @@ export const useBackendConnectorStore = createWithEqualityFn<BackendConnectorSto
           validateApiSourceWorker.onmessage = onMessage;
           validateApiSourceWorker.onerror = async (error) => {
             console.error("Worker error:", error.message);
+            validateApiSourceWorkerFailed = true;
+            validateApiSourceWorker?.terminate();
+            validateApiSourceWorker = null;
             await fallbackToMainThread();
           };
 

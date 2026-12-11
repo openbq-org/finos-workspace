@@ -1,11 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import type { PlatformPlugin, PlatformVersion } from "~/api/plugins.api";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  getPluginVersionSkill,
+  type PlatformPlugin,
+  type PlatformVersion,
+  type ReviewItem,
+} from "~/api/plugins.api";
 import { TrustSummary } from "~/components/AdminPlugins/TrustSummary";
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("~/api/plugins.api", () => ({ approvePluginVersion: vi.fn() }));
+vi.mock("~/api/plugins.api", () => ({
+  approvePluginVersion: vi.fn(),
+  getPluginVersionSkill: vi.fn(),
+}));
 
 function version(overrides: Partial<PlatformVersion>): PlatformVersion {
   return {
@@ -95,6 +103,81 @@ describe("TrustSummary integrity", () => {
 
     expect(
       screen.getByText("Yes, in a separate process the deployer runs and isolates"),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("TrustSummary skills", () => {
+  const TEXT = "Ask for the region first, then draw the chart.";
+  const skill = (added: boolean): ReviewItem => ({
+    key: "skill:forecast-charts",
+    family: "skills",
+    slug: "forecast-charts",
+    label: "gives the agent the skill forecast-charts: How to draw a forecast",
+    risk: "medium",
+    added,
+  });
+
+  beforeEach(() => {
+    vi.mocked(getPluginVersionSkill).mockReset();
+  });
+
+  it("shows the text of a skill the version adds under its own heading", async () => {
+    vi.mocked(getPluginVersionSkill).mockResolvedValue({
+      slug: "forecast-charts",
+      description: "How to draw a forecast",
+      file: "skills/forecast.md",
+      sha256: "abc",
+      text: TEXT,
+    });
+
+    renderSummary(version({ review: [skill(true)] }));
+
+    expect(screen.getByText("Skills the agent gets")).toBeInTheDocument();
+    expect(await screen.findByText(TEXT)).toBeInTheDocument();
+    expect(getPluginVersionSkill).toHaveBeenCalledWith(
+      "test-chart",
+      "1.0.1",
+      "forecast-charts",
+    );
+  });
+
+  it("loads the text of an unchanged skill only when asked", async () => {
+    vi.mocked(getPluginVersionSkill).mockResolvedValue({
+      slug: "forecast-charts",
+      description: "How to draw a forecast",
+      file: "skills/forecast.md",
+      sha256: "abc",
+      text: TEXT,
+    });
+    renderSummary(version({ review: [skill(false)] }));
+    expect(getPluginVersionSkill).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Read the text" }));
+
+    expect(await screen.findByText(TEXT)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide the text" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("says why the text cannot be shown", async () => {
+    vi.mocked(getPluginVersionSkill).mockRejectedValue({
+      response: {
+        data: {
+          detail:
+            "The skill's file changed since the plugins were scanned; rescan them",
+        },
+      },
+    });
+
+    renderSummary(version({ review: [skill(true)] }));
+
+    expect(
+      await screen.findByText(
+        "The skill's file changed since the plugins were scanned; rescan them",
+      ),
     ).toBeInTheDocument();
   });
 });

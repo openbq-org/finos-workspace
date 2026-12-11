@@ -22,7 +22,7 @@ import { HintLabel } from "~/components/ds/atoms/HintLabel";
 import { Select } from "~/components/ds/atoms/Select";
 import { ConfirmDialog } from "~/components/ds/dialogs/ConfirmDialog";
 import type { DataTableColumn } from "~/components/ds/molecules/DataTable";
-import { DataTable } from "~/components/ds/molecules/DataTable";
+import { DataTable, rowActionsWidth } from "~/components/ds/molecules/DataTable";
 import BrandedLoadingState from "~/components/General/BrandedLoadingState";
 import SearchResultsNotFound from "~/components/General/SearchResultsNotFound";
 import Icon from "~/components/Icon";
@@ -593,7 +593,7 @@ const ConnectionsTable = memo<ConnectionsTableProps>((props) => {
       onToggleAll={onToggleAll}
       isRowSelectable={isConnectionSelectable}
       renderRowActions={renderRowActions}
-      actionsWidth={100}
+      actionsWidth={rowActionsWidth(3)}
       highlightRowId={highlightId}
       onHighlightConsumed={onHighlightConsumed}
     />

@@ -16,7 +16,7 @@ A plugin version moves through five steps before users see its widgets.
 1. The deployer places the version in `<WIDGET_PLUGINS_DIR>/<plugin-id>/<version>/`.
 2. A superuser rescans, either in Admin, Widgets, Deployment or with the command `plugin rescan`. The new version then becomes `discovered`, or it becomes `blocked` together with the reason.
 3. The superuser reviews the version and approves it. Every request that the version adds to what the active version already asked for needs its own acknowledgement. Such a request can be a permission, a frame source, a server host, a proxy, a secret, a backend route, a data source or the pseudonymous id. The approval binds to the digest that the superuser reviewed, and the first approval enables the plugin at the deployment.
-4. An organization admin enables the plugin for the organization in Admin, Widgets, Plugin widgets. The admin then grants the plugin's widget types to roles in Admin, Roles and Access, using the role's Widget plugins action.
+4. An organization admin enables the plugin for the organization in Admin, Widgets, Plugin widgets. The admin then grants the plugin's widget types to roles in Admin, Roles and Access, on the tab Widget plugins of the role's Setup Permissions dialog.
 5. Members of those roles can now use the plugin. Backend widgets of the types that the plugin handles render through it, and its standalone widgets appear in Add widget.
 
 A new version directory starts as `discovered` and waits. The active version keeps serving until a superuser approves the new version, and that approval retires the old one. The organization's settings and the role grants carry over to the new version. On a local stack, a superuser can start the next version from an approved one, as [Developing on a local stack](#developing-on-a-local-stack) describes.
@@ -65,7 +65,7 @@ On the **Deployment** tab, superusers see every discovered plugin with its statu
 - The Secrets section sets secret values, and the Backend section shows the backend's registration and identity and offers a Check now action.
 - The Activity section lists the plugin's events, and the Blocked requests section lists what the frame's policy refused. Each blocked request has an Allow action that opens the override with that source.
 
-In Admin, Roles and Access, a role's Widget plugins action grants either all of a plugin's widget types or only chosen ones. The grants appear in the activity log. A superuser's entity dialog lists the plugins that the organization has enabled.
+In Admin, Roles and Access, the tab Widget plugins of a role's Setup Permissions dialog grants either all of a plugin's widget types or only chosen ones. The grants appear in the activity log. A superuser's entity dialog lists the plugins that the organization has enabled.
 
 ## Commands and routes
 

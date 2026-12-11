@@ -207,6 +207,7 @@ async def get_managed_users(db: AsyncSession, admin_result: UUID):
             PermissionsEntityMap.name.label("role"),
             latest_login_subquery.c.last_login,
             User.permissions_uuid,
+            User.is_superuser,
             func.max(DashboardItem.updated_date).label("last_active"),
             case((User.confirmed.is_(True), "active"), else_="pending").label("status"),
         )
@@ -228,6 +229,7 @@ async def get_managed_users(db: AsyncSession, admin_result: UUID):
             PermissionsEntityMap.name,
             latest_login_subquery.c.last_login,
             User.permissions_uuid,
+            User.is_superuser,
             User.confirmed,
         )
     )

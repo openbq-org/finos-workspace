@@ -507,6 +507,7 @@ def _skill_items(
             {
                 "key": f"skill:{slug}",
                 "family": "skills",
+                "slug": slug,
                 "label": f"gives the agent the skill {slug}: {skill['description']}",
                 "risk": "medium",
                 "added": not same,
@@ -1528,22 +1529,55 @@ _skill_texts: dict[tuple[str, str], str] = {}
 SKILL_TEXT_ENTRIES = 512
 
 
+def _skill_text(version_path: str, file_path: str, expected: str | None) -> str | None:
+    path = resolve_served_file(settings.WIDGET_PLUGINS_DIR or "", version_path, file_path)
+    if expected is None or path is None or cached_sha256(path) != expected:
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
 def _read_skill(version: models.WidgetPluginVersion, file_path: str) -> str | None:
     key = (version.digest or "", file_path)
     if (cached := _skill_texts.get(key)) is not None:
         return cached
     approved = ((version.approved or {}).get("skills") or {}).get(file_path)
-    path = resolve_served_file(settings.WIDGET_PLUGINS_DIR or "", version.path, file_path)
-    if approved is None or path is None or cached_sha256(path) != approved:
-        return None
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    text = _skill_text(version.path, file_path, approved)
+    if text is None:
         return None
     if len(_skill_texts) >= SKILL_TEXT_ENTRIES:
         _skill_texts.pop(next(iter(_skill_texts)))
     _skill_texts[key] = text
     return text
+
+
+async def version_skill(db: AsyncSession, plugin_id: str, version: str, slug: str) -> dict[str, Any]:
+    _require_feature()
+    plugin = await _plugin_or_404(db, plugin_id)
+    row = next((v for v in await _versions(db, plugin) if v.version == version), None)
+    if row is None:
+        raise HTTPException(404, detail="Version not found")
+    shown: models.WidgetPluginVersion | LiveVersion = row
+    if row.state == VERSION_DEVELOPMENT:
+        shown = (await development_versions(db, [plugin])).get(plugin.uuid) or row
+    skills = ((shown.manifest or {}).get("contributes") or {}).get("skills", [])
+    skill = next((s for s in skills if s["slug"] == slug), None)
+    if skill is None:
+        raise HTTPException(404, detail="This version has no skill with this slug")
+    hashes = shown.skills if isinstance(shown, LiveVersion) else (row.findings or {}).get("skills") or {}
+    expected = hashes.get(skill["file"])
+    text = await asyncio.to_thread(_skill_text, shown.path, skill["file"], expected)
+    if text is None:
+        raise HTTPException(409, detail="The skill's file changed since the plugins were scanned; rescan them")
+    return {
+        "slug": slug,
+        "description": skill["description"],
+        "file": skill["file"],
+        "sha256": expected,
+        "text": text,
+    }
 
 
 async def plugin_skills(db: AsyncSession, user_uuid: UUID) -> list[dict[str, Any]]:

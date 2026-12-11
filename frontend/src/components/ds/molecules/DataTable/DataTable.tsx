@@ -24,6 +24,36 @@ const SELECT_WIDTH = 44;
 const DEFAULT_ACTIONS_WIDTH = 96;
 const DEFAULT_ROW_GAP = 10;
 const GRID_HUG_WIDTH = 160;
+const ACTION_BUTTON_WIDTH = 20;
+const ACTION_BUTTON_GAP = 8;
+const ACTIONS_CELL_PADDING = 28;
+
+export function rowActionsWidth(buttons: number): number {
+  return (
+    ACTIONS_CELL_PADDING +
+    buttons * ACTION_BUTTON_WIDTH +
+    Math.max(0, buttons - 1) * ACTION_BUTTON_GAP
+  );
+}
+
+function TruncatedText({ children }: { children: ReactNode }) {
+  return (
+    <span
+      className="truncate"
+      onMouseEnter={(event) => {
+        const element = event.currentTarget;
+        const text = element.textContent?.trim() ?? "";
+        if (text && element.scrollWidth > element.clientWidth) {
+          element.title = text;
+        } else {
+          element.removeAttribute("title");
+        }
+      }}
+    >
+      {children}
+    </span>
+  );
+}
 
 function isFlex(width: ColumnWidth): boolean {
   return width === "fill" || (typeof width === "string" && width.endsWith("%"));
@@ -204,7 +234,7 @@ function DataTableRowInner<T>(props: RowProps<T>) {
             )}
           >
             {col.truncate !== false ? (
-              <span className="truncate">{col.cell(row)}</span>
+              <TruncatedText>{col.cell(row)}</TruncatedText>
             ) : (
               col.cell(row)
             )}

@@ -14,7 +14,7 @@ from api.database import aget_read_db, aget_write_db
 from api.models.widget_plugin_models import DEFAULT_PRESET_LIMIT
 from api.rate_limit import LIMIT_DEFAULT, limiter
 from api.widget_plugins import backends, broker, calls, presets, service, widgets_schema
-from api.widget_plugins.manifest import PLUGIN_ID_PATTERN, VERSION_PATTERN, WIDGET_ID_PATTERN
+from api.widget_plugins.manifest import PLUGIN_ID_PATTERN, SKILL_SLUG_PATTERN, VERSION_PATTERN, WIDGET_ID_PATTERN
 from api.widget_plugins.proxy import NAME_PATTERN, PROXY_ID_PATTERN, CallError
 from api.widget_plugins.secrets import MAX_SECRET_LENGTH
 from routers import app_helpers
@@ -311,6 +311,35 @@ async def approve_version(
         acknowledged=body.acknowledged,
         actor_uuid=superuser.uuid,
     )
+
+
+@platform_router.get(
+    "/{plugin_id}/versions/{version}/skills/{slug}",
+    summary="Read a skill of a plugin version",
+    description=(
+        "Answers the slug, description, file, SHA-256 and text of a skill that a version of the plugin gives the agent, "
+        "so that a superuser can read it before approving the version. The text is the one the scan hashed: for a "
+        "version in development, the scan is the one this request makes. Answers 404 when the plugin, the version or "
+        "the skill does not exist, and 409 when the skill's file changed since the scan or is not UTF-8 text. Only a "
+        "superuser can call it."
+    ),
+)
+async def read_version_skill(
+    plugin_id: Annotated[PluginId, Path(description="The id of the plugin.")],
+    version: Annotated[
+        str,
+        StringConstraints(pattern=VERSION_PATTERN),
+        Path(description="The version of the plugin, as `major.minor.patch`."),
+    ],
+    slug: Annotated[
+        str,
+        StringConstraints(pattern=SKILL_SLUG_PATTERN, min_length=2, max_length=50),
+        Path(description="The slug of the skill, as the version's manifest declares it."),
+    ],
+    db: Annotated[AsyncSession, Depends(aget_read_db)],
+    _: Annotated[models.User, Depends(auth_helpers.get_current_superuser)],
+):
+    return await service.version_skill(db, plugin_id, version, slug)
 
 
 @platform_router.post(

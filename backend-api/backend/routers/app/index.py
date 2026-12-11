@@ -1358,6 +1358,22 @@ async def get_user_prompt(
     return await app_helpers.get_user_prompt_state(db, user.uuid)
 
 
+@router.get(
+    "/skills",
+    response_model=list[schemas.SkillReturn],
+    summary="List the user's skills",
+    description=(
+        "Returns the signed-in user's skills with the skills of the widget plugins that are approved and enabled for "
+        "the user's organization, as they are now."
+    ),
+)
+async def get_user_skills(
+    db: Annotated[AsyncSession, Depends(aget_read_db)],
+    user=Depends(auth_helpers.GetCurrentUser(["uuid"], app_session=True)),
+):
+    return await app_helpers.get_user_skill_state(db, user.uuid)
+
+
 @router.post(
     "/skills",
     response_model=list[schemas.SkillReturn],

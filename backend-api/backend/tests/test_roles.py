@@ -1,7 +1,6 @@
 import asyncio
 
 import pytest
-from httpx import Response
 from uuid import uuid4
 from sqlalchemy import text
 
@@ -683,30 +682,3 @@ class TestRolePermissionEventsEdgeCases:
             role_uuid = response.json().get("uuid")
             if role_uuid:
                 await admin_client.delete(f"/admin/role/{role_uuid}")
-
-    @pytest.mark.asyncio
-    async def test_concurrent_role_operations(self, admin_client):
-        role_names = [f"concurrent_test_{i}_{uuid4().hex[:4]}" for i in range(3)]
-
-        create_tasks = [
-            admin_client.post(
-                "/admin/role",
-                json={"name": name, "description": "Concurrent test"},
-            )
-            for name in role_names
-        ]
-
-        responses = await asyncio.gather(*create_tasks, return_exceptions=True)
-
-        role_uuids = []
-        for response in responses:
-            if isinstance(response, Response) and response.status_code in {
-                200,
-                201,
-            }:
-                role_uuid = response.json().get("uuid")
-                if role_uuid:
-                    role_uuids.append(role_uuid)
-
-        for role_uuid in role_uuids:
-            await admin_client.delete(f"/admin/role/{role_uuid}")

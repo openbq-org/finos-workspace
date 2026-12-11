@@ -225,6 +225,51 @@ describe("useSkillsLibraryStore", () => {
     });
   });
 
+  describe("setPluginSkills", () => {
+    it("keeps the user's own skills and takes the plugin skills from the list", () => {
+      const mine = createMockSkill({ id: "1", slug: "mine" });
+      const stale = {
+        ...createMockSkill({ id: "2", slug: "old-chart" }),
+        pluginName: "Old",
+      };
+      const fresh = {
+        ...createMockSkill({ id: "3", slug: "flow-diagrams" }),
+        pluginName: "React Flow",
+      };
+      act(() => useSkillsLibraryStore.getState().updateSkills([mine, stale]));
+
+      act(() => useSkillsLibraryStore.getState().setPluginSkills([mine, fresh]));
+
+      expect(useSkillsLibraryStore.getState().skills).toEqual([mine, fresh]);
+    });
+
+    it("leaves out a plugin skill whose slug the user's own skill takes", () => {
+      const mine = createMockSkill({ id: "1", slug: "flow-diagrams" });
+      const plugin = {
+        ...createMockSkill({ id: "3", slug: "flow-diagrams" }),
+        pluginName: "React Flow",
+      };
+      act(() => useSkillsLibraryStore.getState().updateSkills([mine]));
+
+      act(() => useSkillsLibraryStore.getState().setPluginSkills([plugin]));
+
+      expect(useSkillsLibraryStore.getState().skills).toEqual([mine]);
+    });
+
+    it("keeps the same list when nothing changed", () => {
+      const plugin = {
+        ...createMockSkill({ id: "3", slug: "maps" }),
+        pluginName: "Map",
+      };
+      act(() => useSkillsLibraryStore.getState().updateSkills([plugin]));
+      const before = useSkillsLibraryStore.getState().skills;
+
+      act(() => useSkillsLibraryStore.getState().setPluginSkills([{ ...plugin }]));
+
+      expect(useSkillsLibraryStore.getState().skills).toBe(before);
+    });
+  });
+
   describe("getSkillById", () => {
     it("should return skill by id", () => {
       const mockSkill = createMockSkill({ id: "skill-123", slug: "findme" });

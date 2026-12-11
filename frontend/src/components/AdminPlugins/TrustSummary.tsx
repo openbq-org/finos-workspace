@@ -1,8 +1,9 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   approvePluginVersion,
+  getPluginVersionSkill,
   type PlatformPlugin,
   type PlatformVersion,
   type ReviewItem,
@@ -10,16 +11,19 @@ import {
 import { Button } from "~/components/ds/atoms/Button";
 import { Checkbox } from "~/components/ds/atoms/Checkbox";
 import { Notice } from "~/components/ds/molecules/Notice";
+import { pluginKeys } from "~/hooks/usePlugins";
 import { errorText, formatBytes, RiskTag, Section, shortDigest } from "./common";
 
 const FAMILY_TITLES: Record<ReviewItem["family"], string> = {
   widgets: "Widgets",
+  artifacts: "What the agent can show in the chat (artifacts)",
   permissions: "Host permissions",
   network: "Network (the frame's policy and the server's hosts)",
   proxies: "Server calls (proxies)",
   secrets: "Secrets",
   backend: "Server-side code (backend)",
   data: "The user's data and identity",
+  skills: "Skills the agent gets",
   code: "Code",
 };
 
@@ -198,22 +202,25 @@ export function TrustSummary(props: {
         hint="Acknowledge each request the active version does not already make."
       >
         {[...byFamily.entries()].map(([family, items]) => (
-          <div key={family} className="flex flex-col gap-1">
+          <div key={family} className="flex flex-col gap-1.5">
             <span className="body-xs-medium text-ds-text-caption">
               {FAMILY_TITLES[family]}
             </span>
-            {items.map((item) =>
-              item.removed ? (
+            {items.map((item) => {
+              const row = item.removed ? (
                 <span
                   key={`removed-${item.key}`}
-                  className="body-xs-regular line-through text-ds-text-caption"
+                  className="pl-6 body-xs-regular line-through text-ds-text-caption"
                 >
                   {item.label} (removed)
                 </span>
               ) : item.added ? (
-                <div key={item.key} className="flex items-center gap-2">
+                <label
+                  key={item.key}
+                  className="flex cursor-pointer items-start gap-2 body-xs-regular text-general-label"
+                >
                   <Checkbox
-                    label={`${item.label}${item.overridden ? " (your override)" : ""}`}
+                    className="mt-px"
                     checked={acknowledged.has(item.key)}
                     onCheckedChange={(on) => {
                       const next = new Set(acknowledged);
@@ -222,14 +229,38 @@ export function TrustSummary(props: {
                       setAcknowledged(next);
                     }}
                   />
-                  <RiskTag risk={item.risk} />
-                </div>
+                  <span className="min-w-0">
+                    {item.label}
+                    {item.overridden && " (your override)"}
+                    {item.risk !== "none" && (
+                      <span className="ml-2 inline-flex align-text-bottom">
+                        <RiskTag risk={item.risk} />
+                      </span>
+                    )}
+                  </span>
+                </label>
               ) : (
-                <span key={item.key} className="body-xs-regular text-ds-text-caption">
+                <span
+                  key={item.key}
+                  className="pl-6 body-xs-regular text-ds-text-caption"
+                >
                   {item.label} (unchanged)
                 </span>
-              ),
-            )}
+              );
+              if (item.removed || !item.slug) return row;
+              return (
+                <div key={item.key} className="flex flex-col gap-1">
+                  {row}
+                  <SkillText
+                    pluginId={plugin.plugin_id}
+                    version={version.version}
+                    digest={version.digest}
+                    slug={item.slug}
+                    open={item.added}
+                  />
+                </div>
+              );
+            })}
           </div>
         ))}
         {version.csp.notes && Object.keys(version.csp.notes).length > 0 && (
@@ -269,6 +300,54 @@ export function TrustSummary(props: {
           refused.
         </span>
       </div>
+    </div>
+  );
+}
+
+function SkillText(props: {
+  pluginId: string;
+  version: string;
+  digest: string | null;
+  slug: string;
+  open: boolean;
+}) {
+  const [open, setOpen] = useState(props.open);
+  const { data, error } = useQuery({
+    queryKey: pluginKeys.versionSkill(
+      props.pluginId,
+      props.version,
+      props.slug,
+      props.digest,
+    ),
+    queryFn: () => getPluginVersionSkill(props.pluginId, props.version, props.slug),
+    enabled: open,
+    retry: false,
+  });
+  return (
+    <div className="flex flex-col items-start gap-1 pl-6">
+      <Button
+        variant="ghost"
+        size="xs"
+        className="-ml-2"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {open ? "Hide the text" : "Read the text"}
+      </Button>
+      {open &&
+        (error ? (
+          <Notice variant="error" title="The text cannot be shown">
+            {errorText(error)}
+          </Notice>
+        ) : data ? (
+          <div className="max-h-96 w-full overflow-auto whitespace-pre-wrap break-words rounded border border-general-border-secondary bg-general-bg-primary p-3 text-[11px] leading-4 text-general-label">
+            {data.text}
+          </div>
+        ) : (
+          <span className="body-xs-regular text-ds-text-caption">
+            Loading the text...
+          </span>
+        ))}
     </div>
   );
 }

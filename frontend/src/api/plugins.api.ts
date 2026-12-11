@@ -184,18 +184,29 @@ export interface ReviewItem {
   key: string;
   family:
     | "widgets"
+    | "artifacts"
     | "permissions"
     | "network"
     | "proxies"
     | "secrets"
     | "backend"
     | "data"
+    | "skills"
     | "code";
   label: string;
   risk: Risk;
   added: boolean;
   removed?: boolean;
   overridden?: boolean;
+  slug?: string;
+}
+
+export interface PluginVersionSkill {
+  slug: string;
+  description: string;
+  file: string;
+  sha256: string;
+  text: string;
 }
 
 export interface PlatformVersion {
@@ -368,6 +379,17 @@ export async function approvePluginVersion(
   const { data } = await apiClient.post(
     `/plugins/${pluginId}/versions/${version}/approve`,
     body,
+  );
+  return data;
+}
+
+export async function getPluginVersionSkill(
+  pluginId: string,
+  version: string,
+  slug: string,
+): Promise<PluginVersionSkill> {
+  const { data } = await apiClient.get<PluginVersionSkill>(
+    `/plugins/${pluginId}/versions/${version}/skills/${slug}`,
   );
   return data;
 }

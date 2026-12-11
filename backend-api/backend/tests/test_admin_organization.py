@@ -257,30 +257,31 @@ class TestRemoveUser:
         assert len(shares) == 1
 
 
-class TestSuperuserAccounts:
-    @pytest.fixture
-    async def superuser(self, organization, db_session):
+MANAGE_ENDPOINTS = [
+    ("post", "/admin/reset-password/{uuid}"),
+    ("post", "/admin/reset-2fa/{uuid}"),
+    ("post", "/admin/usage/{uuid}/reset"),
+    ("delete", "/admin/users/{uuid}"),
+    ("delete", "/admin/users/{uuid}/remove"),
+    ("patch", "/admin/users/{uuid}"),
+]
+
+
+class TestAdminAccounts:
+    @pytest.fixture(params=["superuser", "admin"])
+    async def target(self, request, organization, db_session):
         user = await organization.add_user(models.ADMIN_TYPE)
-        await db_session.execute(
-            update(models.User).where(models.User.uuid == user.uuid).values(is_superuser=True)
-        )
-        await db_session.commit()
+        if request.param == "superuser":
+            await db_session.execute(
+                update(models.User).where(models.User.uuid == user.uuid).values(is_superuser=True)
+            )
+            await db_session.commit()
         return user.uuid
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("method", "path"),
-        [
-            ("post", "/admin/reset-password/{uuid}"),
-            ("post", "/admin/reset-2fa/{uuid}"),
-            ("post", "/admin/usage/{uuid}/reset"),
-            ("delete", "/admin/users/{uuid}"),
-            ("delete", "/admin/users/{uuid}/remove"),
-            ("patch", "/admin/users/{uuid}"),
-        ],
-    )
-    async def test_admins_do_not_manage_superusers(
-        self, organization, superuser, admin_client, db_session, method, path
+    @pytest.mark.parametrize(("method", "path"), MANAGE_ENDPOINTS)
+    async def test_admins_do_not_manage_admins_or_superusers(
+        self, organization, target, admin_client, db_session, method, path
     ):
         kwargs = (
             {"json": {"permissions_uuid": str(organization.maps[models.USER_TYPE])}}
@@ -288,24 +289,65 @@ class TestSuperuserAccounts:
             else {}
         )
 
-        response = await getattr(admin_client, method)(
-            path.format(uuid=superuser), **kwargs
-        )
+        response = await getattr(admin_client, method)(path.format(uuid=target), **kwargs)
 
         assert response.status_code == 403
-        assert response.json()["detail"] == "Only superusers can manage superusers"
+        assert response.json()["detail"] == "Only superusers can manage admins"
         user = (
             await db_session.execute(
                 select(
                     models.User.deleted,
                     models.User.permissions_uuid,
                     models.User.temporary_password,
-                ).where(models.User.uuid == superuser)
+                ).where(models.User.uuid == target)
             )
         ).one()
         assert user.deleted is False
         assert user.permissions_uuid == organization.maps[models.ADMIN_TYPE]
         assert not user.temporary_password
+
+    @pytest.mark.asyncio
+    async def test_superusers_manage_admins(self, organization, admin_client, db_session):
+        admin = await organization.add_user(models.ADMIN_TYPE)
+        await _set_superuser(db_session, True)
+        try:
+            response = await admin_client.patch(
+                f"/admin/users/{admin.uuid}",
+                json={"permissions_uuid": str(organization.maps[models.USER_TYPE])},
+            )
+        finally:
+            await _set_superuser(db_session, False)
+
+        assert response.status_code == 200
+        permissions_uuid = (
+            await db_session.execute(
+                select(models.User.permissions_uuid).where(models.User.uuid == admin.uuid)
+            )
+        ).scalar_one()
+        assert permissions_uuid == organization.maps[models.USER_TYPE]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("user_type", [models.USER_TYPE, models.DEVELOPER_TYPE])
+    async def test_admins_manage_users_and_developers(
+        self, organization, admin_client, db_session, user_type
+    ):
+        user = await organization.add_user(user_type)
+        other_type = (
+            models.DEVELOPER_TYPE if user_type == models.USER_TYPE else models.USER_TYPE
+        )
+
+        response = await admin_client.patch(
+            f"/admin/users/{user.uuid}",
+            json={"permissions_uuid": str(organization.maps[other_type])},
+        )
+
+        assert response.status_code == 200
+        permissions_uuid = (
+            await db_session.execute(
+                select(models.User.permissions_uuid).where(models.User.uuid == user.uuid)
+            )
+        ).scalar_one()
+        assert permissions_uuid == organization.maps[other_type]
 
 
 class TestMoveUser:

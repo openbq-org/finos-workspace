@@ -20,6 +20,7 @@ import { OverflowTags } from "~/components/ds/molecules/OverflowTags";
 import Icon from "~/components/Icon";
 import { SettingsLayout } from "~/components/LayoutAuth/Skeleton/SettingsLayout";
 import Tooltip from "~/components/Tooltip";
+import { useIsEntityAdmin } from "~/hooks/useEntityAdmin";
 import { useStateReducer } from "~/hooks/useStateReducer";
 import { RenderNoData } from "~/routes/admin";
 import type { User } from "~/types/user.type";
@@ -102,6 +103,14 @@ export default function AdminUsers() {
   );
 
   const users = usersQuery.data ?? undefined;
+
+  const { isEntityAdmin: isSuperuser } = useIsEntityAdmin();
+  const canManage = useCallback(
+    (user: User) =>
+      isSuperuser ||
+      (!user.is_superuser && entityNameMap.get(user.permissions_uuid) !== "Admin"),
+    [isSuperuser, entityNameMap],
+  );
 
   const [debouncedSearch, setDebouncedSearch] = useState("");
   useEffect(() => {
@@ -240,19 +249,25 @@ export default function AdminUsers() {
   );
 
   const renderRowActions = useCallback(
-    (user: User) => (
-      <Tooltip message="Edit user">
-        <button
-          type="button"
-          aria-label="Edit user"
-          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-300 ws-small-navbar-btn rounded flex items-center justify-center"
-          onClick={() => dispatch({ openDetails: user })}
-        >
-          <Icon id="pencil-04" className="size-3.5" />
-        </button>
-      </Tooltip>
-    ),
-    [dispatch],
+    (user: User) => {
+      const label = canManage(user) ? "Edit user" : "View user";
+      return (
+        <Tooltip message={label}>
+          <button
+            type="button"
+            aria-label={label}
+            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-300 ws-small-navbar-btn rounded flex items-center justify-center"
+            onClick={() => dispatch({ openDetails: user })}
+          >
+            <Icon
+              id={canManage(user) ? "pencil-04" : "eye-opened-icon"}
+              className="size-3.5"
+            />
+          </button>
+        </Tooltip>
+      );
+    },
+    [dispatch, canManage],
   );
 
   return (
@@ -344,6 +359,7 @@ export default function AdminUsers() {
             onClose={() => dispatch({ openDetails: null })}
             user={state.openDetails}
             roles={userRolesMap.get(state.openDetails.email) ?? []}
+            readOnly={!canManage(state.openDetails)}
           />
         )}
       </TabsPrimitive.Content>

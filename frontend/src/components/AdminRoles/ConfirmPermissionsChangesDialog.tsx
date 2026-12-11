@@ -70,12 +70,14 @@ export default function ConfirmPermissionsChangesDialog({
   onConfirm,
   roleName,
   changes: { appChanges, libraryChanges } = {},
+  accessChanges = [],
 }: {
   open: boolean;
   onClose: () => void;
   onConfirm: () => Promise<void>;
   roleName: string;
   changes: PermissionChanges;
+  accessChanges?: string[];
 }) {
   const [isLoading, setIsLoading] = useState(false);
 
@@ -134,6 +136,16 @@ export default function ConfirmPermissionsChangesDialog({
         {libraryChanges && (
           <SectionContainer title="LIBRARY">
             <ChangesDisplay changes={libraryChanges} />
+          </SectionContainer>
+        )}
+
+        {accessChanges.length > 0 && (
+          <SectionContainer title="AGENTS AND PLUGINS">
+            <ul className="bg-general-bg-secondary p-3 rounded text-xs text-ds-text-body space-y-1">
+              {accessChanges.map((change) => (
+                <li key={change}>{change}</li>
+              ))}
+            </ul>
           </SectionContainer>
         )}
       </div>

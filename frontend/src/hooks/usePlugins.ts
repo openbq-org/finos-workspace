@@ -1,14 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { getUserSkills } from "~/api/auth.api";
 import { getAvailablePlugins, getWidgetsSchema } from "~/api/plugins.api";
-import { useShallowAuthStore } from "~/lib/state/auth";
+import { useAuthStore, useShallowAuthStore } from "~/lib/state/auth";
 import { useBackendConnectorStore } from "~/lib/state/backendConnector";
+import { useSkillsLibraryStore } from "~/lib/state/skillsLibrary";
 import {
   failWidgetsSchema,
   setDefaultPluginVizTypes,
   setDefaultWidgetsSchema,
 } from "~/lib/utils/validateBackend";
 import { usePluginRegistryStore } from "~/plugins/registry";
+import queryClient from "~/queryClient";
 
 export const pluginKeys = {
   available: (userUuid?: string) => ["widget-plugins", "available", userUuid] as const,
@@ -24,7 +27,33 @@ export const pluginKeys = {
   role: (roleUuid: string) => ["widget-plugins", "role", roleUuid] as const,
   presets: (pluginId: string, widgetId: string) =>
     ["widget-plugins", "presets", pluginId, widgetId] as const,
+  skills: (userUuid?: string) => ["widget-plugins", "skills", userUuid] as const,
+  versionSkill: (
+    pluginId: string,
+    version: string,
+    slug: string,
+    digest: string | null,
+  ) => ["widget-plugins", "version-skill", pluginId, version, slug, digest] as const,
 };
+
+export const PLUGIN_SKILLS_FRESH_MS = 30_000;
+
+export const pluginSkillsQuery = (userUuid?: string) =>
+  queryOptions({
+    queryKey: pluginKeys.skills(userUuid),
+    queryFn: getUserSkills,
+    staleTime: PLUGIN_SKILLS_FRESH_MS,
+    retry: 1,
+  });
+
+export async function refreshPluginSkills() {
+  const userUuid = useAuthStore.getState().user?.uuid;
+  if (!userUuid) return;
+  const skills = await queryClient
+    .fetchQuery(pluginSkillsQuery(userUuid))
+    .catch(() => undefined);
+  if (skills) useSkillsLibraryStore.getState().setPluginSkills(skills);
+}
 
 const REFRESH = {
   staleTime: 30_000,
@@ -36,6 +65,7 @@ const REFRESH = {
 export function usePluginRegistrySync() {
   const userUuid = useShallowAuthStore((state) => state.user?.uuid);
   const setListing = usePluginRegistryStore((state) => state.setListing);
+  const setPluginSkills = useSkillsLibraryStore((state) => state.setPluginSkills);
 
   const { data } = useQuery({
     queryKey: pluginKeys.available(userUuid),
@@ -44,6 +74,12 @@ export function usePluginRegistrySync() {
     retry: 1,
     ...REFRESH,
   });
+  const { data: skills } = useQuery({
+    ...pluginSkillsQuery(userUuid),
+    enabled: !!userUuid,
+    refetchInterval: false,
+    refetchOnWindowFocus: false,
+  });
   const { data: schema, error: schemaError } = useQuery({
     queryKey: pluginKeys.widgetsSchema(userUuid),
     queryFn: getWidgetsSchema,
@@ -51,6 +87,10 @@ export function usePluginRegistrySync() {
     retry: 2,
     ...REFRESH,
   });
+
+  useEffect(() => {
+    if (skills) setPluginSkills(skills);
+  }, [skills, setPluginSkills]);
 
   useEffect(() => {
     if (!data) return;

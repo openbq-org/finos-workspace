@@ -775,24 +775,17 @@ class TestAdminUserModification:
         assert response.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_patch_user_empty_payload(self, admin_client):
-        users_response = await admin_client.get("/admin/users")
-        if users_response.status_code == 200:
-            users = users_response.json()
-            if users and len(users) > 0:
-                user_uuid = users[0].get("uuid")
-                if user_uuid:
-                    response = await admin_client.patch(
-                        f"/admin/users/{user_uuid}",
-                        json={},
-                    )
-                    assert response.status_code in {200, 400, 422}
+    async def test_patch_user_empty_payload(self, organization, admin_client):
+        user = await organization.add_user()
+        response = await admin_client.patch(f"/admin/users/{user.uuid}", json={})
+        assert response.status_code in {200, 400, 422}
 
     @pytest.mark.asyncio
-    async def test_patch_user_cross_org_permissions(self, admin_client):
+    async def test_patch_user_cross_org_permissions(self, organization, admin_client):
+        user = await organization.add_user()
         fake_perm_uuid = str(uuid4())
         response = await admin_client.patch(
-            f"/admin/users/{_ADMIN_USER['user_uuid']}",
+            f"/admin/users/{user.uuid}",
             json={"permissions_uuid": fake_perm_uuid},
         )
         assert response.status_code == 403
@@ -875,16 +868,10 @@ class TestAdminUserRemove:
         assert response.status_code in {400, 404}
 
     @pytest.mark.asyncio
-    async def test_remove_user_from_entity(self, admin_client):
-        users_response = await admin_client.get("/admin/users")
-        if users_response.status_code == 200:
-            users = users_response.json()
-            for user in users:
-                user_uuid = user.get("uuid")
-                if user_uuid:
-                    response = await admin_client.delete(f"/admin/users/{user_uuid}/remove")
-                    assert response.status_code in {200, 400, 404}
-                    break
+    async def test_remove_user_from_entity(self, organization, admin_client):
+        user = await organization.add_user()
+        response = await admin_client.delete(f"/admin/users/{user.uuid}/remove")
+        assert response.status_code == 200, response.text
 
 
 class TestAdminUserPermissions:

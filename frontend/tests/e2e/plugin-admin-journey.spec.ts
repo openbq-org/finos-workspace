@@ -147,10 +147,19 @@ test("entity-admin-enables-it-and-grants-a-role", async () => {
   await page.goto("/admin/roles");
   const roleRow = page.getByRole("row").filter({ hasText: ROLE });
   await roleRow.hover();
-  await roleRow.getByRole("button", { name: "Widget plugins" }).click();
-  const dialog = page.getByRole("dialog");
+  await roleRow.getByRole("button", { name: "Edit permissions" }).click();
+  const dialog = page.getByRole("dialog").filter({
+    has: page.getByRole("heading", { name: "Setup Permissions", exact: true }),
+  });
+  await dialog.getByRole("tab", { name: "Widget plugins" }).click();
   await dialog.getByRole("checkbox", { name: "E2E journey", exact: true }).click();
-  await dialog.getByRole("button", { name: "Save" }).click();
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  const confirm = page.getByRole("dialog").filter({
+    has: page.getByRole("heading", { name: "Confirm Permission Changes", exact: true }),
+  });
+  await expect(confirm).toContainText("Widget plugins: 1 added, 0 removed");
+  await confirm.getByRole("button", { name: "Yes, Continue" }).click();
+  await expect(confirm).toBeHidden();
   await expect(dialog).toBeHidden();
   expect(
     (await json(await api.get(`/admin/role/${roleUuid}/plugin-access`))).grants,

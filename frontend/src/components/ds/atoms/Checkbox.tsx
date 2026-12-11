@@ -81,7 +81,7 @@ const Checkbox = React.forwardRef<
         <label
           className={cn(
             "body-xs-regular cursor-pointer",
-            "max-w-[calc(100%-1rem-0.5rem)]",
+            "min-w-0",
             "peer-disabled:cursor-not-allowed",
             "transition",
             "text-general-label",

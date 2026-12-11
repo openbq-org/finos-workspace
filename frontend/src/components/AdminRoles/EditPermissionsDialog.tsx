@@ -42,12 +42,22 @@ import ConfirmPermissionsChangesDialog, {
   type Changes,
 } from "./ConfirmPermissionsChangesDialog";
 import { PermissionItemRow, type PermissionItemRowProps } from "./PermissionItemRow";
+import {
+  AgentModelsPanel,
+  McpToolsPanel,
+  PluginsPanel,
+  useRoleAgentAccess,
+  useRolePluginAccess,
+  useRoleWebAccess,
+  WebToolsPanel,
+} from "./RoleAccessPanels";
 import type {
+  AccessTabValue,
   EditPermissionsDialogProps,
   PermissionItem,
   PossibleTabValues,
 } from "./types";
-import { PERMISSION_TABS } from "./types";
+import { ACCESS_TABS, PERMISSION_TABS } from "./types";
 
 type PermissionsData = Record<
   "data-connectors" | "templates" | "prompts",
@@ -63,6 +73,7 @@ const isPayload = (payload: PermissionPayload | null): payload is PermissionPayl
 type EditPermissionsState = {
   searchTerm: string;
   activeTab: PossibleTabValues;
+  accessTab: AccessTabValue | null;
   permissionsData: PermissionsData;
   originalPermissionsData: PermissionsData;
   isBackendOpen: boolean;
@@ -401,6 +412,7 @@ export function EditPermissionsDialog({
       apiSources.reduce((acc, source) => (source.templates?.length || 0) + acc, 0) > 0
         ? "templates"
         : "data-connectors",
+    accessTab: null,
     permissionsData: formatElements(elemsDc, prompts),
     originalPermissionsData: { "data-connectors": [], templates: [], prompts: [] },
     isBackendOpen: true,
@@ -410,6 +422,19 @@ export function EditPermissionsDialog({
   });
 
   const [debouncedSearch] = useDebounceValue(state.searchTerm, 300);
+
+  const roleUuid = role?.uuid ?? "";
+  const agentAccess = useRoleAgentAccess(roleUuid, open);
+  const pluginAccess = useRolePluginAccess(roleUuid, open);
+  const webAccess = useRoleWebAccess(role, open);
+  const saveAgentAccess = agentAccess.save;
+  const savePluginAccess = pluginAccess.save;
+  const saveWebAccess = webAccess.save;
+  const accessChanges = [
+    ...agentAccess.changes,
+    ...webAccess.changes,
+    ...pluginAccess.changes,
+  ];
 
   useEffect(() => {
     if (!debouncedSearch) return;
@@ -428,6 +453,7 @@ export function EditPermissionsDialog({
         originalPermissionsData: { "data-connectors": [], templates: [], prompts: [] },
         searchTerm: "",
         activeTab: "data-connectors",
+        accessTab: null,
         isBackendOpen: true,
         isFilesOpen: true,
         isConfirmDialogOpen: false,
@@ -835,6 +861,7 @@ export function EditPermissionsDialog({
       const response = await putEntityRolePermissions(role.uuid, permissionsToUpdate);
 
       if (response.success) {
+        await Promise.all([saveAgentAccess(), saveWebAccess(), savePluginAccess()]);
         await queryClient.refetchQueries({
           queryKey: ["entityRolePermissions", role.uuid],
         });
@@ -850,7 +877,15 @@ export function EditPermissionsDialog({
       console.error("Error updating permissions:", error);
       toast.error("An error occurred while updating permissions");
     }
-  }, [role, dispatch, queryClient, state.permissionsData]);
+  }, [
+    role,
+    dispatch,
+    queryClient,
+    state.permissionsData,
+    saveAgentAccess,
+    saveWebAccess,
+    savePluginAccess,
+  ]);
 
   useEffect(() => {
     const updatedPermissions = buildPermissionsData(elemsDc, prompts, permissions);
@@ -1057,9 +1092,11 @@ export function EditPermissionsDialog({
           </div>
 
           <TabsPrimitive.Root
-            value={state.activeTab}
+            value={state.accessTab ?? state.activeTab}
             onValueChange={(value) =>
-              dispatch({ activeTab: value as PossibleTabValues })
+              ACCESS_TABS.some((tab) => tab.value === value)
+                ? dispatch({ accessTab: value as AccessTabValue })
+                : dispatch({ activeTab: value as PossibleTabValues, accessTab: null })
             }
             orientation="horizontal"
             className="flex flex-1 bg-tab-group-bg rounded border border-light-100/20 dark:border-dark-400/20 overflow-hidden max-h-[calc(100%-50px)]"
@@ -1073,110 +1110,130 @@ export function EditPermissionsDialog({
                   icon={tab.icon}
                 />
               ))}
+              <div className="my-1 h-px bg-surface-divider" />
+              {ACCESS_TABS.map((tab) => (
+                <MenuTab
+                  key={tab.value}
+                  value={tab.value}
+                  label={tab.label}
+                  icon={tab.icon}
+                />
+              ))}
             </TabsPrimitive.List>
 
             <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
-              <div className="px-2.5 border-b border-surface-divider">
-                <div className="flex items-center justify-between py-2.5">
-                  <div className="flex items-center gap-2">
-                    <Icon id="edit-03" className="size-3.5 text-brand-lighter" />
-                    <p className="body-xs-regular text-ds-text-body">
-                      {state.activeTab === "prompts" ? (
-                        <>
-                          Set up and manage your prompts in the{" "}
-                          <Link
-                            to="/app/ai?tab=prompts"
-                            className="text-brand-lighter underline"
-                          >
-                            Prompts
-                          </Link>{" "}
-                          page in the FINOS Workspace.
-                        </>
-                      ) : (
-                        <>
-                          Set up and manage your data integrations in the{" "}
-                          <Link to="/app" className="text-brand-lighter underline">
-                            Apps
-                          </Link>{" "}
-                          page or files in the{" "}
-                          <Link
-                            to="/app/widgets"
-                            className="text-brand-lighter underline"
-                          >
-                            Widgets Library
-                          </Link>{" "}
-                          page in the FINOS Workspace.
-                        </>
-                      )}
-                    </p>
-                  </div>
-                  <div className="flex p-1 items-center rounded bg-general-bg-primary border border-general-border-primary">
-                    <DropdownMenu>
-                      <Tooltip
-                        position="top"
-                        message="Change permissions for all items in current tab"
-                      >
-                        <DropdownMenuTrigger
-                          className={cn(
-                            "ws-small-navbar-btn rounded flex items-center justify-center size-7",
-                            {
-                              "opacity-50 cursor-not-allowed": !(
-                                checked.someChecked || checked.allChecked
-                              ),
-                            },
-                          )}
+              {state.accessTab ? (
+                <div className="px-2.5 py-2.5 border-b border-surface-divider flex items-center gap-2">
+                  <Icon id="edit-03" className="size-3.5 text-brand-lighter" />
+                  <p className="body-xs-regular text-ds-text-body">
+                    {state.accessTab === "plugins"
+                      ? 'Choose the plugin widgets the members of this role may use. Nothing is open by default: a plugin set to "roles only" for your organization is available only to the roles that are given it here.'
+                      : "Choose what the members of this role may use in the agent. They may use the models and tools that one of their roles grants, and nothing else."}
+                  </p>
+                </div>
+              ) : (
+                <div className="px-2.5 border-b border-surface-divider">
+                  <div className="flex items-center justify-between py-2.5">
+                    <div className="flex items-center gap-2">
+                      <Icon id="edit-03" className="size-3.5 text-brand-lighter" />
+                      <p className="body-xs-regular text-ds-text-body">
+                        {state.activeTab === "prompts" ? (
+                          <>
+                            Set up and manage your prompts in the{" "}
+                            <Link
+                              to="/app/ai?tab=prompts"
+                              className="text-brand-lighter underline"
+                            >
+                              Prompts
+                            </Link>{" "}
+                            page in the FINOS Workspace.
+                          </>
+                        ) : (
+                          <>
+                            Set up and manage your data integrations in the{" "}
+                            <Link to="/app" className="text-brand-lighter underline">
+                              Apps
+                            </Link>{" "}
+                            page or files in the{" "}
+                            <Link
+                              to="/app/widgets"
+                              className="text-brand-lighter underline"
+                            >
+                              Widgets Library
+                            </Link>{" "}
+                            page in the FINOS Workspace.
+                          </>
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex p-1 items-center rounded bg-general-bg-primary border border-general-border-primary">
+                      <DropdownMenu>
+                        <Tooltip
+                          position="top"
+                          message="Change permissions for all items in current tab"
                         >
-                          <Icon id="file-lock-02" className="size-3.5" />
-                        </DropdownMenuTrigger>
-                      </Tooltip>
-                      <DropdownMenuContent side="bottom" align="end" sideOffset={4}>
-                        <DropdownMenuItem
-                          className="pr-1 text-ds-text-caption body-xs-regular w-full flex justify-between items-center"
-                          onClick={() =>
-                            handleBulkAccessChange(
-                              checked.isMixedAccess ? "access" : "no-access",
-                            )
+                          <DropdownMenuTrigger
+                            className={cn(
+                              "ws-small-navbar-btn rounded flex items-center justify-center size-7",
+                              {
+                                "opacity-50 cursor-not-allowed": !(
+                                  checked.someChecked || checked.allChecked
+                                ),
+                              },
+                            )}
+                          >
+                            <Icon id="file-lock-02" className="size-3.5" />
+                          </DropdownMenuTrigger>
+                        </Tooltip>
+                        <DropdownMenuContent side="bottom" align="end" sideOffset={4}>
+                          <DropdownMenuItem
+                            className="pr-1 text-ds-text-caption body-xs-regular w-full flex justify-between items-center"
+                            onClick={() =>
+                              handleBulkAccessChange(
+                                checked.isMixedAccess ? "access" : "no-access",
+                              )
+                            }
+                            disabled={!(checked.someChecked || checked.allChecked)}
+                          >
+                            Mixed
+                            {checked.isMixedAccess && (
+                              <Icon id="check" className="size-3" />
+                            )}
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="pr-1 body-xs-regular w-full flex justify-between items-center"
+                            onClick={() => handleBulkAccessChange("access")}
+                          >
+                            Access
+                            {checked.hasAccessItems && !checked.hasNoAccessItems && (
+                              <Icon id="check" className="size-3" />
+                            )}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            className="pr-1 body-xs-regular w-full flex justify-between items-center"
+                            onClick={() => handleBulkAccessChange("no-access")}
+                          >
+                            No Access
+                            {!checked.hasAccessItems && checked.hasNoAccessItems && (
+                              <Icon id="check" className="size-3" />
+                            )}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                      <div className="w-px h-5 mx-1 bg-general-border-secondary" />
+                      <div className="size-6 flex items-center justify-center">
+                        <Checkbox
+                          checked={
+                            checked.someChecked ? "indeterminate" : checked.allChecked
                           }
-                          disabled={!(checked.someChecked || checked.allChecked)}
-                        >
-                          Mixed
-                          {checked.isMixedAccess && (
-                            <Icon id="check" className="size-3" />
-                          )}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          className="pr-1 body-xs-regular w-full flex justify-between items-center"
-                          onClick={() => handleBulkAccessChange("access")}
-                        >
-                          Access
-                          {checked.hasAccessItems && !checked.hasNoAccessItems && (
-                            <Icon id="check" className="size-3" />
-                          )}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          className="pr-1 body-xs-regular w-full flex justify-between items-center"
-                          onClick={() => handleBulkAccessChange("no-access")}
-                        >
-                          No Access
-                          {!checked.hasAccessItems && checked.hasNoAccessItems && (
-                            <Icon id="check" className="size-3" />
-                          )}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                    <div className="w-px h-5 mx-1 bg-general-border-secondary" />
-                    <div className="size-6 flex items-center justify-center">
-                      <Checkbox
-                        checked={
-                          checked.someChecked ? "indeterminate" : checked.allChecked
-                        }
-                        onCheckedChange={handleSelectAll}
-                      />
+                          onCheckedChange={handleSelectAll}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               <TabsPrimitive.Content
                 value="data-connectors"
@@ -1264,6 +1321,40 @@ export function EditPermissionsDialog({
                   />
                 </div>
               </TabsPrimitive.Content>
+
+              <TabsPrimitive.Content
+                value="agents"
+                className="flex-1 flex flex-col min-h-0"
+              >
+                <div className="p-2.5 space-y-6 flex-1 overflow-y-auto">
+                  <div className="flex flex-col gap-2">
+                    <h3 className="body-sm-bold">Models</h3>
+                    <AgentModelsPanel access={agentAccess} search={debouncedSearch} />
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <h3 className="body-sm-bold">Web</h3>
+                    <WebToolsPanel access={webAccess} />
+                  </div>
+                </div>
+              </TabsPrimitive.Content>
+
+              <TabsPrimitive.Content
+                value="mcp"
+                className="flex-1 flex flex-col min-h-0"
+              >
+                <div className="p-2.5 flex-1 overflow-y-auto">
+                  <McpToolsPanel access={agentAccess} search={debouncedSearch} />
+                </div>
+              </TabsPrimitive.Content>
+
+              <TabsPrimitive.Content
+                value="plugins"
+                className="flex-1 flex flex-col min-h-0"
+              >
+                <div className="p-2.5 flex-1 overflow-y-auto">
+                  <PluginsPanel access={pluginAccess} search={debouncedSearch} />
+                </div>
+              </TabsPrimitive.Content>
             </div>
           </TabsPrimitive.Root>
         </div>
@@ -1284,6 +1375,7 @@ export function EditPermissionsDialog({
         onConfirm={handleConfirmedSubmit}
         roleName={role?.name || ""}
         changes={getPermissionChangesSummary()}
+        accessChanges={accessChanges}
       />
     </>
   );

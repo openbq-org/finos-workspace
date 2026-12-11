@@ -31,7 +31,11 @@ const RISK_COLORS: Record<Risk, "grey" | "success" | "warning" | "danger" | "yel
 
 export function RiskTag({ risk }: { risk: Risk }) {
   if (risk === "none") return null;
-  return <Tag color={RISK_COLORS[risk]}>{risk} risk</Tag>;
+  return (
+    <Tag color={RISK_COLORS[risk]} className="shrink-0 whitespace-nowrap">
+      {risk} risk
+    </Tag>
+  );
 }
 
 export function shortDigest(digest: string | null | undefined) {

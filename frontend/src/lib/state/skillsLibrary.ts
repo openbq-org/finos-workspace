@@ -37,6 +37,7 @@ interface SkillsLibraryState {
   isSlugUnique: (slug: string, excludeId?: string) => boolean;
   getSkillsCatalog: () => SkillCatalogEntry[];
   updateSkills: (skills: Skill[]) => void;
+  setPluginSkills: (fetched: Skill[]) => void;
 }
 
 export const useSkillsLibraryStore = create<SkillsLibraryState>()(
@@ -45,6 +46,16 @@ export const useSkillsLibraryStore = create<SkillsLibraryState>()(
     skillDialogOpen: false,
     skillDialogPrefill: null,
     updateSkills: (skills) => set({ skills }),
+    setPluginSkills: (fetched) =>
+      set((state) => {
+        const own = state.skills.filter((skill) => !skill.pluginName);
+        const taken = new Set(own.map((skill) => skill.slug));
+        const provided = fetched.filter(
+          (skill) => skill.pluginName && !taken.has(skill.slug),
+        );
+        const skills = [...own, ...provided];
+        return isEqual(skills, state.skills) ? state : { skills };
+      }),
     setSkillDialogOpen: (skillDialogOpen) => set({ skillDialogOpen }),
     openSkillDialogWithPrefill: (skillDialogPrefill) =>
       set({ skillDialogPrefill, skillDialogOpen: true }),

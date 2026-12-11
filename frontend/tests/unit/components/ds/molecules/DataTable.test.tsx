@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { useCallback, useMemo, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DataTableColumn } from "~/components/ds/molecules/DataTable";
-import { DataTable } from "~/components/ds/molecules/DataTable";
+import { DataTable, rowActionsWidth } from "~/components/ds/molecules/DataTable";
 
 type Row = { id: string; name: string; age: number };
 
@@ -290,5 +290,26 @@ describe("DataTable", () => {
 
     expect(renders.get("1") ?? 0).toBeGreaterThan(row1Before);
     expect(renders.get("2") ?? 0).toBe(row2Before);
+  });
+  it("shows the full text of a cut-off cell on hover, and nothing when it fits", () => {
+    render(<DataTable columns={columns} data={makeData(2)} getRowId={getRowId} />);
+    const cut = screen.getByText("User 1");
+    const fits = screen.getByText("User 2");
+    Object.defineProperty(cut, "scrollWidth", { configurable: true, value: 200 });
+    Object.defineProperty(cut, "clientWidth", { configurable: true, value: 80 });
+    Object.defineProperty(fits, "scrollWidth", { configurable: true, value: 80 });
+    Object.defineProperty(fits, "clientWidth", { configurable: true, value: 80 });
+
+    fireEvent.mouseEnter(cut);
+    fireEvent.mouseEnter(fits);
+
+    expect(cut).toHaveAttribute("title", "User 1");
+    expect(fits).not.toHaveAttribute("title");
+  });
+
+  it("sizes the actions column to hold its buttons", () => {
+    expect(rowActionsWidth(1)).toBe(48);
+    expect(rowActionsWidth(3)).toBe(104);
+    expect(rowActionsWidth(5)).toBe(160);
   });
 });

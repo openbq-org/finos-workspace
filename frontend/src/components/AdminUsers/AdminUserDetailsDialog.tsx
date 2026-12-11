@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import dayjs from "dayjs";
 import { useCallback, useEffect, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { updateUser } from "~/api/admin.api";
 import { useEntityMap } from "~/components/AdminRoles/adminUseQueries";
@@ -15,7 +14,12 @@ import { Button } from "../ds/atoms/Button";
 import { Select } from "../ds/atoms/Select";
 import { Tag } from "../ds/atoms/Tag";
 import { BaseDialog } from "../ds/dialogs/BaseDialog";
-import { DialogHeader, DialogTitle } from "../ds/dialogs/Dialog";
+import {
+  DialogClose,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ds/dialogs/Dialog";
 import SettingsMenu from "../ds/molecules/SettingsMenu";
 import Icon from "../Icon";
 import Tooltip from "../Tooltip";
@@ -23,7 +27,6 @@ import AdminDeleteUserDialog from "./AdminDeleteUserDialog";
 import AdminRemoveUserFromEntityDialog from "./AdminRemoveUserFromEntityDialog";
 import AdminResetUser2FADialog from "./AdminResetUser2FADialog";
 import AdminResetUserPasswordDialog from "./AdminResetUserPasswordDialog";
-import AdminUserPermissionsSection from "./AdminUserPermissionsSection";
 import AdminUserStatus from "./AdminUserStatus";
 
 const uiShowRemoveFromOrgFF = getConfig().ui.showRemoveFromOrg;
@@ -32,6 +35,7 @@ interface Props {
   user: User;
   onClose: () => void;
   roles?: string[];
+  readOnly?: boolean;
 }
 
 interface UserInfo {
@@ -40,7 +44,6 @@ interface UserInfo {
 
 interface BaseState extends UserInfo {
   generalInfoOpen: boolean;
-  permissionsOpen: boolean;
   openDelete: boolean;
   openRemove: boolean;
   openResetPassword: boolean;
@@ -49,7 +52,6 @@ interface BaseState extends UserInfo {
 
 const initialState = {
   generalInfoOpen: true,
-  permissionsOpen: false,
   openDelete: false,
   openRemove: false,
   openResetPassword: false,
@@ -63,8 +65,12 @@ function getBaseState(user: User | UserInfo, initial?: Partial<BaseState>) {
   } as BaseState;
 }
 
-export default function AdminUserDetailsDialog({ onClose, user, roles = [] }: Props) {
-  const navigate = useNavigate();
+export default function AdminUserDetailsDialog({
+  onClose,
+  user,
+  roles = [],
+  readOnly = false,
+}: Props) {
   const loggedInUser = useShallowAuthStore((s) => s.user);
   const [state, dispatch] = useStateReducer(getBaseState(user, initialState));
 
@@ -133,6 +139,11 @@ export default function AdminUserDetailsDialog({ onClose, user, roles = [] }: Pr
           <DialogTitle>User Profile</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-4 pb-2">
+          {readOnly && (
+            <p data-testid="read-only-note" className="text-xs text-ds-text-caption">
+              Only a superuser can change an admin or a superuser.
+            </p>
+          )}
           <SettingsMenu
             title="General information"
             canCollapse
@@ -140,7 +151,7 @@ export default function AdminUserDetailsDialog({ onClose, user, roles = [] }: Pr
             onOpenChange={(open) => dispatch({ generalInfoOpen: open })}
             bodyClassName="space-y-3"
             rightElement={
-              !userInfo.sameUser ? (
+              !userInfo.sameUser && !readOnly ? (
                 <div className="flex items-center gap-1">
                   <Tooltip message="Reset 2FA" position="bottom">
                     <button
@@ -217,7 +228,7 @@ export default function AdminUserDetailsDialog({ onClose, user, roles = [] }: Pr
                   className="inline-flex h-7 w-[120px] rounded-sm px-2"
                   options={typeOptions}
                   placeholder="Select type"
-                  disabled={!userInfo.activeUser || userInfo.sameUser}
+                  disabled={readOnly || !userInfo.activeUser || userInfo.sameUser}
                   value={state.permissions_uuid}
                   onValueChange={(permissions_uuid) => dispatch({ permissions_uuid })}
                 />
@@ -251,38 +262,21 @@ export default function AdminUserDetailsDialog({ onClose, user, roles = [] }: Pr
               </span>
             </div>
           </SettingsMenu>
-
-          <SettingsMenu
-            title="Roles / Permissions"
-            canCollapse
-            open={state.permissionsOpen}
-            onOpenChange={(open) => dispatch({ permissionsOpen: open })}
-            tooltip="Permissions granted to this user by their roles, per resource"
-            bodyClassName="p-3"
-            rightElement={
-              <Button
-                variant="outlined"
-                size="xs"
-                className="text-xs"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  navigate("/admin/roles");
-                }}
-              >
-                Edit permissions
-              </Button>
-            }
-          >
-            <AdminUserPermissionsSection
-              userUuid={user.uuid}
-              invited={user.source === "invite"}
-            />
-          </SettingsMenu>
         </div>
-        <AdminDialogFooter
-          primaryButtonName="Save"
-          onPrimaryButtonClick={handleSubmit}
-        />
+        {readOnly ? (
+          <DialogFooter>
+            <DialogClose asChild={true}>
+              <Button variant="outlined" size="sm">
+                Close
+              </Button>
+            </DialogClose>
+          </DialogFooter>
+        ) : (
+          <AdminDialogFooter
+            primaryButtonName="Save"
+            onPrimaryButtonClick={handleSubmit}
+          />
+        )}
       </BaseDialog>
       {!!user && state.openDelete && (
         <AdminDeleteUserDialog
